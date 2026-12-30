@@ -47,6 +47,7 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 ## 仓库结构
 
 ```
+OneClick-Install.cmd     双击一键安装（调 scripts/oneclick_install.ps1）
 efi/                     EFI 源码补丁与构建脚本
   cmpunlocker-30hx-display.patch   相对 Cyridd/cmpunlocker dcdf63d 的补丁
   make_payload.py                  生成 5 写 TU116 V67 payload（sha 46d7e34c…）
@@ -57,6 +58,7 @@ vbios/
   build_30hx_display_vbios.py      从自己的原厂 VBIOS 生成显示覆盖 ROM
   README.md                        补丁内容 / 校验和 / 已知限制
 scripts/
+  oneclick_install.ps1             双击一键安装的 PowerShell 包装（提权 + 选 VBIOS + 构建安装 + 重启询问）
   install_display.ps1              一键安装（ESP EFI + ROM + 注册表 + 计划任务 + BootNext）
   uninstall_display.ps1            回滚
   display_autostart.ps1            SYSTEM 开机任务包装脚本
@@ -75,7 +77,21 @@ licenses/                          第三方许可证
 
 ## 快速开始
 
-### 方式 A：一键构建 + 安装（推荐）
+### 方式 0：双击一键安装（小白推荐）
+
+前提：已装 Git、Python 3（勾选 Add to PATH）、联网、NVIDIA 驱动，显卡是 ASUS CMP 30HX `90.16.58.00.21`。
+先用 GPU-Z 点 “Save BIOS” 保存一份原厂 VBIOS（`*.rom`）。
+
+1. 双击仓库根目录的 **`OneClick-Install.cmd`**（SmartScreen 提示时点“更多信息 → 仍要运行”）
+2. 弹 UAC 点“是” → 弹出文件框选择刚才保存的 VBIOS `.rom`
+3. 等待约 1 分钟（首次会自动下载 Rust 工具链/输入，可能几分钟），看到绿色 `INSTALL COMPLETE`
+4. 提示 `Reboot now? [Y/n]` 直接回车重启；重启后自检：
+   `powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1`
+   （看到 `VERIFICATION: PASS` 即成功）
+
+（也可把 `.rom` 文件直接拖到 `OneClick-Install.cmd` 上；日志在 `C:\ProgramData\cmp-display\work\oneclick-*.log`。）
+
+### 方式 A：命令行一键构建 + 安装
 
 前提：Windows 管理员权限、已装 Git 与 Python 3、能联网；有 NVIDIA 驱动（提供 GSP 固件源）和一张 30HX。
 Rust 工具链（`stable-x86_64-pc-windows-gnu` + `x86_64-unknown-uefi`）缺失时会自动安装。
