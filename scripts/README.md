@@ -9,10 +9,11 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 |---|---|
 | `install_display.ps1` | one-shot installer: ESP EFI copy, VBIOS override build, registry profile, SYSTEM task, arm BootNext |
 | `uninstall_display.ps1` | rollback: removes task, clears BootNext/BootOrder slot, removes registry values (restores backup), removes ESP EFI |
-| `display_autostart.ps1` | SYSTEM AtStartup wrapper that calls `display_bootnext_arm.py` and logs to `C:\ProgramData\cmp-display\display-autostart.log` |
+| `display_autostart.ps1` | SYSTEM AtStartup wrapper: checks the newest ESP EFI log, prunes old EFI logs (keeps 20), calls `display_bootnext_arm.py`, logs to `C:\ProgramData\cmp-display\display-autostart.log` |
 | `display_bootnext_arm.py` | arms one-shot `BootNext` for the `CMP30HX NOFLR Display` EFI slot and keeps that slot out of `BootOrder` (`--uninstall` clears it) |
 | `uefi_boot_helper.py` | NVRAM BootNext/BootOrder helper (from cat3399/cmp40hx-display-unlock, MIT) |
-| `pcie_bw_test.py` | post-boot verification: CUDA pinned-memory bandwidth + integrity check to confirm the active PCIe generation (Gen3 x16 ~12 GB/s) |
+| `verify_display.ps1` | post-install / post-reboot verification: device OK, `Display Active: Enabled`, PCIe Gen3 x16 via CUDA bandwidth; writes `verify-last.txt`, exit 0=PASS / 2=FAIL |
+| `pcie_bw_test.py` | CUDA pinned-memory bandwidth + integrity check used by `verify_display.ps1` (Gen3 x16 ~12 GB/s) |
 
 ## Install
 
@@ -34,7 +35,14 @@ The installer:
 - backs up the GPU class key to `C:\ProgramData\cmp-display\backup\reg-before-display.reg`;
 - sets the registry profile (see `../README.md`);
 - registers the `SYSTEM` AtStartup task `CMP30HX-DisplayBootNext`;
-- arms one-shot `BootNext` for the next boot.
+- copies `verify_display.ps1` + `pcie_bw_test.py` to `C:\ProgramData\cmp-display`;
+- arms one-shot `BootNext` for the next boot;
+- runs the post-install self-check (`-SkipVerify` skips it). Before the first
+  reboot the check can legitimately show FAIL; run it again after the reboot:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
+```
 
 Reboot after installing. Connect the monitor to the 30HX DisplayPort (J1).
 
@@ -46,6 +54,23 @@ Instead the EFI slot is kept out of `BootOrder` (Windows Boot Manager stays
 first), and the SYSTEM startup task re-arms `BootNext` for the next boot after
 every successful boot. If the EFI ever fails it returns control to firmware,
 which falls through to Windows Boot Manager in `BootOrder`.
+
+## Failure guard and EFI log pruning
+
+Each boot the task reads the newest `\EFI\40HX\LOGS\L*.LOG` on the ESP:
+
+- contains `HANDOFF_READY` -> normal: arm `BootNext` for the next boot;
+- missing `HANDOFF_READY` (failed/aborted EFI run) -> the task logs
+  `SKIP arm: ...` and leaves `BootNext` unchanged, so a broken EFI cannot loop
+  on every boot (the next boot goes straight to Windows Boot Manager). After
+  fixing the EFI, re-arm manually with
+  `python C:\ProgramData\cmp-display\display_bootnext_arm.py` (or rerun
+  `install_display.ps1`);
+- old EFI logs beyond the newest 20 are deleted (the ESP keeps only the recent
+  history).
+
+The task never touches BootOrder or any GPU state; it only reads the ESP logs
+and writes the `BootNext` NVRAM variable.
 
 ## Rollback
 

@@ -54,6 +54,7 @@ scripts/
   display_autostart.ps1            SYSTEM 开机任务包装脚本
   display_bootnext_arm.py          重挂一次性 BootNext
   uefi_boot_helper.py              NVRAM BootNext/BootOrder 助手
+  verify_display.ps1               安装后/重启后自检（设备/显示/PCIe Gen3 带宽）
   pcie_bw_test.py                  CUDA 锁页内存带宽/校验脚本（判断实际 PCIe 代际）
 docs/
   FINDINGS.md                      根因与实验结论（WPR 落点、payload、ROM 校验和等）
@@ -78,13 +79,26 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install_display.ps1 `
 ```
 
 4. 重启；显示器接 **30HX 的 DisplayPort（J1）**。
-5. 回滚：`scripts\uninstall_display.ps1` 后重启。
+5. 重启后自检（设备 OK / `Display Active: Enabled` / PCIe Gen3 x16 带宽）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
+```
+
+6. 回滚：`scripts\uninstall_display.ps1` 后重启。
 
 安装器做的事：复制 EFI 到 `<ESP>\EFI\30HX\BOOTX64.EFI`；用你的原厂 VBIOS
 生成 `30hx-display-override-final.rom`（sha `585ecb87…`）；备份并设置 GPU
 类键（`vbios` + 显示/RM 键，都是可删除的注册表值）；注册 SYSTEM 启动任务
 `CMP30HX-DisplayBootNext` 重挂一次性 `BootNext`（`BootOrder` 保持 Windows
-Boot Manager 优先）。
+Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳过；首次安装未
+重启前 FAIL 属正常）。
+
+**启动失败保护**：SYSTEM 任务每次启动会读 ESP 上最新的 EFI 日志
+（`\EFI\40HX\LOGS\L*.LOG`）：若没有 `HANDOFF_READY`（EFI 失败/中止），本次
+**不挂** `BootNext` 并记录 `SKIP arm`，避免坏 EFI 每次开机循环；修复后手动
+`python C:\ProgramData\cmp-display\display_bootnext_arm.py` 或重跑安装器即可。
+同时只保留最新 20 份 EFI 日志。
 
 ## 工作原理（简述）
 

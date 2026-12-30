@@ -1,11 +1,69 @@
 # CMP 30HX display unlock: SYSTEM AtStartup task (CMP30HX-DisplayBootNext).
 # Re-arms one-shot BootNext so the next boot runs the NOFLR display EFI
 # (\EFI\30HX\BOOTX64.EFI), which unlocks the GPU state and chainloads Windows.
-# This script does NO GPU writes; it only sets UEFI NVRAM variables.
+# This script does NO GPU writes; it only reads the ESP EFI logs and sets UEFI
+# NVRAM variables.
+#
+# Safety guard: if the newest EFI log on the ESP does not contain
+# "HANDOFF_READY" (failed/aborted EFI run), BootNext is NOT armed so a broken
+# EFI cannot loop on every boot.  After fixing the EFI, run
+#   python display_bootnext_arm.py
+# manually or rerun install_display.ps1 to re-arm.
+#
+# Log pruning: keeps the newest 20 EFI logs under \EFI\40HX\LOGS.
+param(
+    [string]$LogDir = ''
+)
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
 $log = Join-Path $here 'display-autostart.log'
 function Log($m) { try { Add-Content -LiteralPath $log -Value ("[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
+
+function Find-EspLogDir {
+    foreach ($d in @('Q:', 'R:', 'S:', 'T:')) {
+        if (Test-Path -LiteralPath "$d\EFI\40HX\LOGS") { return "$d\EFI\40HX\LOGS" }
+    }
+    $esp = Get-Partition -ErrorAction SilentlyContinue |
+        Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } |
+        Select-Object -First 1
+    if (-not $esp) { return $null }
+    foreach ($letter in @('Q', 'R', 'S', 'T')) {
+        $existing = Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue
+        if ($existing -and ($existing.DiskNumber -ne $esp.DiskNumber -or $existing.PartitionNumber -ne $esp.PartitionNumber)) { continue }
+        try { $esp | Add-PartitionAccessPath -AccessPath "${letter}:\" -ErrorAction SilentlyContinue | Out-Null } catch {}
+        Start-Sleep -Milliseconds 300
+        if (Test-Path -LiteralPath "${letter}:\EFI\40HX\LOGS") { return "${letter}:\EFI\40HX\LOGS" }
+    }
+    return $null
+}
+
+$guardOk = $true
+try {
+    $dir = $LogDir
+    if (-not $dir) { $dir = Find-EspLogDir }
+    if ($dir -and (Test-Path -LiteralPath $dir)) {
+        $logs = @(Get-ChildItem -LiteralPath $dir -Filter 'L*.LOG' -ErrorAction SilentlyContinue | Sort-Object Name)
+        if ($logs.Count -gt 0) {
+            # Prune old EFI logs, keep the newest 20.
+            if ($logs.Count -gt 20) {
+                $logs[0..($logs.Count - 21)] | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } catch {} }
+            }
+            $latest = $logs[-1]
+            $text = ''
+            try { $text = Get-Content -LiteralPath $latest.FullName -Raw -Encoding UTF8 -ErrorAction SilentlyContinue } catch {}
+            if (-not $text) { try { $text = Get-Content -LiteralPath $latest.FullName -Raw -ErrorAction SilentlyContinue } catch {} }
+            if ($text -and ($text -notmatch 'HANDOFF_READY')) {
+                $guardOk = $false
+                Log ("SKIP arm: latest EFI log {0} has no HANDOFF_READY (failed/aborted run); BootNext left unchanged. Fix the EFI, then run display_bootnext_arm.py manually or rerun install_display.ps1." -f $latest.Name)
+            }
+        }
+    } else {
+        Log 'WARN: ESP EFI log dir not found; skipping EFI-log guard'
+    }
+} catch {
+    Log ("WARN: EFI-log guard error: {0}" -f $_.Exception.Message)
+}
+if (-not $guardOk) { exit 0 }
 
 $py = $null
 $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +

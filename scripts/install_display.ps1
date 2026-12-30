@@ -23,7 +23,8 @@ param(
     [Parameter(Mandatory = $true)][string]$EfiPath,
     [Parameter(Mandatory = $true)][string]$StockVbios,
     [string]$EspDrive = 'Q:',
-    [string]$InstallDir = 'C:\ProgramData\cmp-display'
+    [string]$InstallDir = 'C:\ProgramData\cmp-display',
+    [switch]$SkipVerify
 )
 $ErrorActionPreference = 'Stop'
 
@@ -112,7 +113,7 @@ foreach ($n in 'DevicesConnected', 'RmDisableGsp', 'RmDisableDisplay', 'EdidLock
 Write-Host "[+] registry profile applied under $short"
 
 # 4. Install helper scripts and the SYSTEM startup task.
-foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py') {
+foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py') {
     Copy-Item -LiteralPath (Join-Path $here $f) -Destination (Join-Path $InstallDir $f) -Force
 }
 $taskName = 'CMP30HX-DisplayBootNext'
@@ -133,9 +134,25 @@ if (Test-Path -LiteralPath (Join-Path $InstallDir 'display-autostart.log')) {
     Get-Content -LiteralPath (Join-Path $InstallDir 'display-autostart.log') -Encoding UTF8 | Select-Object -Last 2 | ForEach-Object { Write-Host "    $_" }
 }
 
+# 6. Post-install self-check.  Before the first reboot the GPU may still be in
+# its pre-unlock state, so run it again after the reboot to confirm the result:
+#   powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
+if (-not $SkipVerify) {
+    Write-Host ''
+    Write-Host '[+] post-install self-check (run verify_display.ps1 again after the next reboot):'
+    $verify = Join-Path $InstallDir 'verify_display.ps1'
+    if (Test-Path -LiteralPath $verify) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $verify -OutFile (Join-Path $InstallDir 'verify-last.txt')
+        Write-Host ("    verify exit={0} (0=PASS, 2=FAIL); details in {1}" -f $LASTEXITCODE, (Join-Path $InstallDir 'verify-last.txt'))
+    }
+}
+
 Write-Host ''
 Write-Host 'Install complete. Reboot now. Requirements for the next boot:'
 Write-Host '  * Display connected to the 30HX DisplayPort (J1) (DVI/J5 tables are patched too).'
 Write-Host '  * The EFI runs before Windows, unlocks the GPU/display, then chainloads Windows.'
 Write-Host '  * The startup task re-arms BootNext each boot; BootOrder keeps Windows Boot Manager first.'
+Write-Host '  * If the newest EFI log has no HANDOFF_READY, the task skips arming BootNext (no boot loop);'
+Write-Host '    after fixing the EFI run "python C:\ProgramData\cmp-display\display_bootnext_arm.py" manually.'
+Write-Host '  * After the reboot run: powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1'
 Write-Host 'Rollback: run uninstall_display.ps1 (elevated), then reboot.'

@@ -122,6 +122,14 @@ kept out of `BootOrder` and armed as a one-shot `BootNext` on every boot by a
 Windows Boot Manager first. If the EFI fails, it returns to firmware which
 falls through to Windows Boot Manager.
 
+The startup task also guards against a repeating bad EFI: it reads the newest
+`\EFI\40HX\LOGS\L*.LOG` on the ESP and, if it lacks `HANDOFF_READY`
+(failed/aborted run), logs `SKIP arm` and leaves `BootNext` unchanged instead
+of arming another attempt. Old EFI logs beyond the newest 20 are deleted. After
+fixing the EFI, re-arm manually (`display_bootnext_arm.py`) or rerun
+`install_display.ps1`. `scripts/verify_display.ps1` re-checks device status,
+`Display Active: Enabled` and Gen3 x16 bandwidth after installation/reboot.
+
 ## 8. Verification summary
 
 - `nvidia-smi`: `Display Attached: Yes`, `Display Active: Enabled`, GSP

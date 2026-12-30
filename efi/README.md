@@ -109,6 +109,17 @@ build: 544,256 bytes, SHA-256
 the PE header timestamp/build-id bytes differ slightly between rebuilds, so
 the hash may differ while the code is identical).
 
+Clean-clone rebuild check (2026-12-30): a fresh `dcdf63d` checkout with this
+patch (60,035 bytes, sha256
+`A62AACA63FF9312ECBB8DC50BFF034BB504B692AC85A688923E453D5F8B914AD`) applied via
+`git apply`, the three binary inputs from section 2, and the build above
+produced 544,256 bytes, SHA-256 `3DF11F3F62A44CC9C323623AD29AD44800FFC3FC916C07776E61B45E3279BBC0`.
+Compared with the tested `15E8AC36…` image, exactly 12 bytes differ, all in
+PE header/timestamp fields (`0x80..0x81`, `0x8457c..0x8457d`, `0x84598..0x8459f`);
+all code and data bytes are identical. `make_payload.py` reproduced the pinned
+payload `46d7e34c…` and `vbios/build_30hx_display_vbios.py` reproduced the
+pinned ROM `585ecb87…`.
+
 ## 4. Expected log sequence (ESP `\EFI\40HX\LOGS\L*.LOG`)
 
 1. `CMPUNLOCKER: BEGIN Full; FLR=off(plmclean-test)`
