@@ -14,6 +14,12 @@
 // exit code 42 means "VBIOS dump scheduled, reboot"; exit code 0 offers
 // "Reboot now" / "Reboot later".
 //
+// Restore: the "恢复原状（卸载）" button at the bottom right (or running
+// "CMP30HX-Setup.exe --uninstall [--yes]") runs scripts\uninstall_display.ps1
+// with the same live log: removes the boot EFI, one-shot BootNext entry,
+// scheduled tasks and the registry display profile (keeps the VBIOS backup),
+// then offers to reboot.  A failed/partial install can be rolled back the same way.
+//
 // Build (Windows built-in .NET Framework 4 C# compiler, no SDK):
 //   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 //     /target:winexe /win32manifest:app.manifest ^
@@ -46,22 +52,41 @@ class MainForm : Form
     Button btnReboot;
     Button btnLater;
     Button btnOpenLog;
+    Button btnRestore;
+    CheckBox chkTpc;
     string repoDir;
     string vbios;
     string logFile;
     Process proc;
     bool running;
+    bool restoring;
+    bool autoRestore;
+    bool skipConfirm;
+    bool startNoTpc;
     int exitCode = -1;
     StreamWriter logWriter;
 
     public MainForm(string[] args)
     {
         repoDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-        // Optional: path to a stock VBIOS dump as first argument. "--resume" is
-        // passed by the one-shot AtLogon task after the VBIOS auto-dump boot.
-        if (args != null && args.Length > 0 && File.Exists(args[0])) vbios = args[0];
+        // Arguments:
+        //   <file.rom>          stock VBIOS dump
+        //   --resume            passed by the one-shot AtLogon task after the VBIOS auto-dump boot
+        //   --uninstall         start directly in "restore original state" mode
+        //   --yes               skip the restore confirmation dialog
+        //   --no-tpc            uncheck the optional TPC/SM core unlock (开核)
+        if (args != null)
+        {
+            foreach (string a in args)
+            {
+                if (a == "--uninstall" || a == "--restore") autoRestore = true;
+                else if (a == "--yes") skipConfirm = true;
+                else if (a == "--no-tpc") startNoTpc = true;
+                else if (File.Exists(a)) vbios = a;
+            }
+        }
 
-        Text = "CMP 30HX 显示解锁 一键安装";
+        Text = "CMP 30HX 显示解锁 一键安装 / 恢复";
         ClientSize = new Size(820, 560);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(700, 460);
@@ -70,14 +95,26 @@ class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         Label title = new Label();
-        title.Text = "CMP 30HX (TU116) 显示解锁 + PCIe Gen3 一键安装";
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装";
         title.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
         title.AutoSize = true;
         title.Location = new Point(18, 14);
         Controls.Add(title);
 
+        // Optional TPC/SM core unlock (开核). Default ON (= previous behaviour);
+        // writes EFI\40HX\TPC.CFG = 0 when unchecked.
+        chkTpc = new CheckBox();
+        chkTpc.Text = "开核：同时解锁 TPC/SM";
+        chkTpc.AutoSize = false;
+        chkTpc.Size = new Size(240, 24);
+        chkTpc.Location = new Point(560, 16);
+        chkTpc.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkTpc.Font = new Font("Microsoft YaHei UI", 9f);
+        chkTpc.Checked = !startNoTpc;
+        Controls.Add(chkTpc);
+
         Label sub = new Label();
-        sub.Text = "不改 BIOS、不写熔丝。有原厂 VBIOS 文件会自动使用；没有时会像 GPU-Z 一样在 Windows 里直接抓取显卡 VBIOS（无需重启），然后构建 EFI 并安装。";
+        sub.Text = "不改 BIOS、不写熔丝。自动找/抓 VBIOS 并安装；装好后可随时点右下角“恢复原状”还原（保留 VBIOS 备份）。";
         sub.AutoSize = true;
         sub.ForeColor = Color.DimGray;
         sub.Location = new Point(20, 48);
@@ -133,13 +170,25 @@ class MainForm : Form
         };
         Controls.Add(btnOpenLog);
 
-        Shown += delegate { StartFlow(); };
+        btnRestore = new Button();
+        btnRestore.Text = "恢复原状（卸载）";
+        btnRestore.Size = new Size(150, 38);
+        btnRestore.Location = new Point(650, 504);
+        btnRestore.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        btnRestore.Click += delegate { StartRestore(); };
+        Controls.Add(btnRestore);
+
+        Shown += delegate
+        {
+            if (autoRestore) StartRestore();
+            else StartFlow();
+        };
         FormClosing += delegate(object s, FormClosingEventArgs e)
         {
             if (running)
             {
                 e.Cancel = true;
-                statusLabel.Text = "正在安装，请等待完成（不要关闭窗口）...";
+                statusLabel.Text = "正在操作，请等待完成（不要关闭窗口）...";
             }
         };
     }
@@ -247,23 +296,99 @@ class MainForm : Form
         {
             AppendLog("VBIOS: " + vbios);
         }
+        AppendLog("开核 (TPC/SM): " + (chkTpc.Checked ? "ON（解锁非缺陷 TPC，默认）" : "OFF（保持原厂熔丝配置）"));
         AppendLog("日志 : " + logFile);
         AppendLog("");
 
+        string tpcArg = chkTpc.Checked ? "" : " -NoTpcUnlock";
         string extraArgs;
         if (autoDump)
         {
             // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
             // registers a one-shot AtLogon task that relaunches this exe with --resume.
-            extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") + "'";
+            // Carry the 开核 choice over to the resumed run with --no-tpc.
+            string resumeArgs = "--resume" + (chkTpc.Checked ? "" : " --no-tpc");
+            extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") +
+                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg;
         }
         else
         {
-            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'";
+            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg;
         }
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" +
                        builder.Replace("'", "''") + "'" + extraArgs;
 
+        restoring = false;
+        btnRestore.Enabled = false;
+        btnReboot.Visible = false;
+        btnLater.Visible = false;
+        btnOpenLog.Visible = false;
+        StartProcess(psCmd);
+    }
+
+    string FindScript(string rel)
+    {
+        string p = Path.Combine(repoDir, rel);
+        if (File.Exists(p)) return p;
+        try
+        {
+            DirectoryInfo parent = Directory.GetParent(repoDir);
+            if (parent != null)
+            {
+                p = Path.Combine(parent.FullName, rel);
+                if (File.Exists(p)) return p;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    void StartRestore()
+    {
+        if (running) return;
+        string script = FindScript(@"scripts\uninstall_display.ps1");
+        if (script == null)
+        {
+            statusLabel.Text = "找不到 scripts\\uninstall_display.ps1";
+            statusLabel.ForeColor = Color.Firebrick;
+            AppendLog("请把 CMP30HX-Setup.exe 放在本仓库根目录（和 OneClick-Install.cmd 同一个文件夹）再运行。");
+            return;
+        }
+        if (!skipConfirm)
+        {
+            DialogResult r = MessageBox.Show(this,
+                "恢复原状（卸载显示解锁）将：\r\n\r\n" +
+                "  • 移除开机运行的解锁 EFI 与一次性启动项（BootNext）\r\n" +
+                "  • 删除计划任务 CMP30HX-DisplayBootNext / CMP30HX-Gen3Speed（及残留的 CMP30HX-DumpResume）\r\n" +
+                "  • 还原显卡注册表显示 profile（vbios 覆盖等）\r\n\r\n" +
+                "你自己的 VBIOS 备份（C:\\ProgramData\\cmp-display\\vbios.rom）会保留，之后仍可一键重新安装。\r\n" +
+                "恢复后需要重启电脑才会回到未解锁状态。继续恢复？",
+                "CMP 30HX 恢复原状", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (r != DialogResult.Yes) return;
+        }
+        try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
+        string work = @"C:\ProgramData\cmp-display\work";
+        try { Directory.CreateDirectory(work); } catch { }
+        logFile = Path.Combine(work, "setup-gui-restore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+        try { logWriter = new StreamWriter(logFile, false, new UTF8Encoding(false)); } catch { logWriter = null; }
+
+        restoring = true;
+        btnRestore.Enabled = false;
+        btnReboot.Visible = false;
+        btnLater.Visible = false;
+        btnOpenLog.Visible = false;
+        statusLabel.Text = "正在恢复原状（移除 EFI、启动项、计划任务和注册表 profile），请稍候...";
+        statusLabel.ForeColor = Color.FromArgb(160, 90, 0);
+        AppendLog("");
+        AppendLog("CMP 30HX 恢复原状  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        AppendLog("日志 : " + logFile);
+        AppendLog("");
+        string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + script.Replace("'", "''") + "'";
+        StartProcess(psCmd);
+    }
+
+    void StartProcess(string psCmd)
+    {
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = "powershell.exe";
         psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + psCmd.Replace("\"", "\\\"") + "\"";
@@ -296,8 +421,32 @@ class MainForm : Form
     {
         running = false;
         try { exitCode = proc.ExitCode; } catch { exitCode = -1; }
-        try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
-        if (exitCode == 42)
+        btnRestore.Enabled = true;
+        if (restoring && exitCode == 0)
+        {
+            statusLabel.Text = "恢复完成！重启后回到未解锁状态（之后可随时再双击本安装器重新解锁）。";
+            statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+            AppendLog("");
+            AppendLog("========== RESTORE COMPLETE ==========");
+            AppendLog("已移除解锁 EFI、一次性启动项、计划任务和显卡注册表 profile；VBIOS 备份仍保留。");
+            AppendLog("点“立即重启”让显卡回到未解锁状态。");
+            btnOpenLog.Visible = true;
+            btnLater.Text = "稍后重启";
+            btnLater.Visible = true;
+            btnReboot.Visible = true;
+            btnReboot.Focus();
+        }
+        else if (restoring)
+        {
+            statusLabel.Text = "恢复失败 (exit " + exitCode + ")，请查看日志。";
+            statusLabel.ForeColor = Color.Firebrick;
+            AppendLog("");
+            AppendLog("========== RESTORE FAILED (exit " + exitCode + ") ==========");
+            btnOpenLog.Visible = true;
+            btnLater.Text = "关闭";
+            btnLater.Visible = true;
+        }
+        else if (exitCode == 42)
         {
             statusLabel.Text = "已安排重启自动抓取 VBIOS：重启后会自动继续安装（请重新登录 Windows）。";
             statusLabel.ForeColor = Color.FromArgb(160, 90, 0);
@@ -307,6 +456,7 @@ class MainForm : Form
             AppendLog("（只读，不刷写），随后进入 Windows；登录后本安装器会自动重新打开并继续安装。");
             AppendLog("如果登录后没有自动弹出，请再双击一次本安装器即可。");
             btnOpenLog.Visible = true;
+            btnLater.Text = "稍后重启";
             btnLater.Visible = true;
             btnReboot.Visible = true;
             btnReboot.Focus();
@@ -320,6 +470,7 @@ class MainForm : Form
             AppendLog("重启后可用以下命令自检：");
             AppendLog("  powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\cmp-display\\verify_display.ps1");
             btnOpenLog.Visible = true;
+            btnLater.Text = "稍后重启";
             btnLater.Visible = true;
             btnReboot.Visible = true;
             btnReboot.Focus();
@@ -335,6 +486,7 @@ class MainForm : Form
             btnLater.Text = "关闭";
             btnLater.Visible = true;
         }
+        try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
     }
 
     void OnReboot(object sender, EventArgs e)

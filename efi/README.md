@@ -46,7 +46,15 @@ path:
   kept, TLS untouched);
 - **silent boot by default**: `unlock.rs` disables the UEFI console text at
   entry (the full log still goes to the ESP log file). Add `--console` to the
-  boot entry's load options if you want the text output for debugging.
+  boot entry's load options if you want the text output for debugging;
+- **optional TPC/SM core unlock (开核)**: policy file `\EFI\40HX\TPC.CFG`
+  (`CMP30HX_TPC_UNLOCK_V1=1\n` = unlock non-defective, non-CP-disabled TPCs,
+  24 SM on the 30HX; `=0\n` = skip the unlock and keep the stock fuse
+  configuration; missing file = enabled, i.e. the previous default). Load
+  options `--tpc-unlock` / `--no-tpc-unlock` override the file. The EFI logs
+  `CMPUNLOCKER-TPC: POLICY file=... requested=...` and the usual
+  `FUSE_SHADOWS ... tpc_unlk=N sms=M` line. Everything else (display unlock,
+  video engines, Gen3 handling) is unchanged.
 
 ## 2. Prepare the binary inputs in `windows/tools/unlock40x/`
 
@@ -104,21 +112,19 @@ cargo +stable-x86_64-pc-windows-gnu build --locked --offline --release --target 
 ```
 
 Output: `target\x86_64-unknown-uefi\release\cmp40-unlock-full.efi` (tested
-build: 544,256 bytes, SHA-256
-`15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8`;
+build with the TPC.CFG option: 545,792 bytes, SHA-256
+`7C6A4E2A22FCD69A9CB6DDC4A597640E65B0B00605D03D278DB277E9EF78D471`;
 the PE header timestamp/build-id bytes differ slightly between rebuilds, so
 the hash may differ while the code is identical).
 
-Clean-clone rebuild check (2026-12-30): a fresh `dcdf63d` checkout with this
-patch (60,035 bytes, sha256
-`A62AACA63FF9312ECBB8DC50BFF034BB504B692AC85A688923E453D5F8B914AD`) applied via
-`git apply`, the three binary inputs from section 2, and the build above
-produced 544,256 bytes, SHA-256 `3DF11F3F62A44CC9C323623AD29AD44800FFC3FC916C07776E61B45E3279BBC0`.
-Compared with the tested `15E8AC36…` image, exactly 12 bytes differ, all in
-PE header/timestamp fields (`0x80..0x81`, `0x8457c..0x8457d`, `0x84598..0x8459f`);
-all code and data bytes are identical. `make_payload.py` reproduced the pinned
-payload `46d7e34c…` and `vbios/build_30hx_display_vbios.py` reproduced the
-pinned ROM `585ecb87…`.
+Patch: `efi/cmpunlocker-30hx-display.patch` (66,332 bytes, sha256
+`E707CE8DE63FD36090087BEC8C996958839FC03835EB64E639452663FC56169D`) applied on
+a clean `dcdf63d` checkout via `git apply`, with the three binary inputs from
+section 2 and the build above. The earlier non-optional build was 544,256 bytes
+(`15E8AC36…`); the current patch adds the `\EFI\40HX\TPC.CFG` core-unlock
+policy (see the bullet above). `make_payload.py` reproduces the pinned payload
+`46d7e34c…` and `vbios/build_30hx_display_vbios.py` reproduces the pinned ROM
+`585ecb87…`.
 
 ## 4. Expected log sequence (ESP `\EFI\40HX\LOGS\L*.LOG`)
 

@@ -47,7 +47,7 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 ## 仓库结构
 
 ```
-CMP30HX-Setup.exe        双击即用 GUI 安装程序（tools/oneclick/CMP30HXSetup.cs 编译）
+CMP30HX-Setup.exe        双击即用 GUI 安装/恢复程序（tools/oneclick/CMP30HXSetup.cs 编译）
 OneClick-Install.cmd     双击控制台版一键安装（调 scripts/oneclick_install.ps1）
 efi/                     EFI 源码补丁与构建脚本
   cmpunlocker-30hx-display.patch   相对 Cyridd/cmpunlocker dcdf63d 的补丁
@@ -89,7 +89,9 @@ licenses/                          第三方许可证
 找不到原厂 VBIOS 文件时，安装器会自动从显卡抓取（见下面步骤 3）。
 
 **推荐：双击仓库根目录的 `CMP30HX-Setup.exe`**（图形界面，SmartScreen 提示时点“更多信息 → 仍要运行”）
-1. UAC 点“是”
+1. UAC 点“是”。标题右侧有 **开核：同时解锁 TPC/SM** 勾选项（默认勾选）：勾选时 EFI 会把非缺陷
+   TPC 解锁到 24 SM；不想开核就取消勾选，保持原厂熔丝配置（写入 `\EFI\40HX\TPC.CFG=1/0`）。
+   之后随时可以重新运行安装器改选
 2. 程序会自动在 exe 同目录/上级目录/桌面/文档/下载里找 `*30hx*.rom` / `*90.16.58*.rom`，
    以及之前自动抓取保存的 `C:\ProgramData\cmp-display\vbios.rom`（找到就直接用，不用选）
 3. 没找到任何 VBIOS 文件时**不会弹文件框、也不用重启**：安装器会像 GPU-Z 一样在 Windows 内直接抓取——
@@ -109,6 +111,12 @@ licenses/                          第三方许可证
 
 也可以把 GPU-Z 导出的 `.rom` 直接拖到 `CMP30HX-Setup.exe` 图标上跳过自动查找/自动抓取。
 GUI 日志：`C:\ProgramData\cmp-display\work\setup-gui-*.log`。
+
+**恢复原状（卸载）**：随时再次双击 `CMP30HX-Setup.exe`，点右下角 **恢复原状（卸载）**（或运行
+`CMP30HX-Setup.exe --uninstall`），确认后自动移除解锁 EFI、一次性启动项（`BootNext`）、计划任务
+`CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed`（及残留的抓取任务/驱动服务）并还原显卡注册表显示
+profile，完成后点 **立即重启** 即回到未解锁状态。你自己的 VBIOS 备份（`C:\ProgramData\cmp-display\vbios.rom`）
+和工具缓存会保留，之后可随时再一键安装、不必重新抓取。命令行等价：`scripts\uninstall_display.ps1`。
 
 备选：双击 **`OneClick-Install.cmd`**（控制台版，同样自动找/抓 VBIOS、提权、构建安装并询问是否重启；日志 `oneclick-*.log`）。
 控制台版没有自动续装任务：抓取重启后需要再运行一次 `OneClick-Install.cmd`。
@@ -135,7 +143,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -AutoDu
 → 调用 `install_display.ps1` + 自检。工作目录 `C:\ProgramData\cmp-display\build`
 （约 115 MB，含源码、crate 缓存与 nv-uefi-unlocker 输入）。可选参数：
 `-WorkDir`、`-BooterBtl1 <已下载的 booter_load_tu11x.bin>`、`-SkipInstall`（只构建）、
-`-SkipVerify`、`-ForceRebuild`。本机实测全流程约 60 秒（不含首次 Rust 工具链下载）。
+`-SkipVerify`、`-ForceRebuild`、`-AutoDump`（无 VBIOS 文件时自动抓取）、
+`-NoTpcUnlock`（不开核，保持原厂 TPC/SM 配置；默认开核 = 24 SM）。
+本机实测全流程约 60 秒（不含首次 Rust 工具链下载）。
 
 ### 方式 B：手动构建 + 安装
 
@@ -214,6 +224,12 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
      `vbios.rom` 再走正常构建；GUI 版会注册一次性登录任务（`CMP30HX-DumpResume`，`--resume`）自动续装。
    - `build_30hx_display_vbios.py` 接受上述 1 MiB 原始 dump（截取前 `0x4FE00`）；每次成功构建还会把
      验证过的原厂 Option ROM 存回 `vbios.rom`（`--save-stock`），之后重装无需原文件也不再抓取。
+8. **开核（TPC/SM 解锁，可选）**：EFI 的熔丝影子阶段默认把每个 GPC 里**非缺陷、非 CP 禁用**的 TPC
+   打开（`safe = disable & (defective | disable_cp)`，本卡从 18 SM 解锁到 24 SM）。安装器通过
+   `\EFI\40HX\TPC.CFG` 控制：`CMP30HX_TPC_UNLOCK_V1=1` 开启（默认，文件缺失也按开启）、`=0` 关闭
+   （EFI 跳过清 `OPT_TPC_GPCx_DISABLE`，保持原厂熔丝配置；其余显示解锁/视频引擎等不变）。GUI 的
+   “开核：同时解锁 TPC/SM” 勾选框、命令行 `-NoTpcUnlock` 和 `--no-tpc` 都会写入对应值；随时重跑安装器
+   即可切换，恢复原状时 `TPC.CFG` 会被删除。
 
 详细根因、实验过程与排错见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 

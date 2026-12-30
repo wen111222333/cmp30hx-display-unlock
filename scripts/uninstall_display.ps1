@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
 Rollback the CMP 30HX NOFLR display unlock installation.
-Run from an elevated PowerShell, then reboot.
+Run from an elevated PowerShell (or click "恢复原状（卸载）" in CMP30HX-Setup.exe,
+or run CMP30HX-Setup.exe --uninstall), then reboot.
 #>
 param(
     [string]$EspDrive = 'Q:',
@@ -15,19 +16,29 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 }
 
 function Find-Python {
+    $auto = @((Join-Path $InstallDir 'python\python.exe'))
+    $pf = Join-Path $InstallDir 'python-path.txt'
+    if (Test-Path -LiteralPath $pf) { $auto += ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim() }
+    foreach ($c in $auto) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
     $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Users\*\AppData\Local\Programs\Python\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
-             @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+             @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
     foreach ($c in $cands) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
     $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     return $null
 }
 
-# 1. Remove the startup tasks.
+# 1. Remove the startup tasks (and any leftover one-shot capture resume task).
 Unregister-ScheduledTask -TaskName 'CMP30HX-DisplayBootNext' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'CMP30HX-DumpResume' -Confirm:$false -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Join-Path $InstallDir 'CMP30HX-Gen3Set.exe') -Force -ErrorAction SilentlyContinue
+# The temporary VBIOS capture driver service is deleted by VbiosGrab itself; clean up if a run was interrupted.
+foreach ($svc in 'Cmp30hxVbiosGrab') {
+    & sc.exe stop $svc *> $null
+    & sc.exe delete $svc *> $null
+}
 Write-Host '[+] tasks removed (if present)'
 
 # 2. Clear BootNext and drop our one-shot slots from BootOrder.
@@ -60,16 +71,51 @@ if (Test-Path -LiteralPath $backupReg) {
 } else {
     Write-Host '[!] no registry backup found; values removed only'
 }
+# Belt & braces: even if the backup was taken while an older profile was
+# present, make sure our display-profile values are gone after the restore.
+if ($classKey) {
+    foreach ($n in $names) { Remove-ItemProperty -Path $classKey -Name $n -ErrorAction SilentlyContinue }
+    $still = @($names | Where-Object { (Get-ItemProperty -Path $classKey -Name $_ -ErrorAction SilentlyContinue) -ne $null })
+    if ($still.Count -eq 0) { Write-Host '[+] display profile values removed' }
+    else { Write-Host ('[!] still present: ' + ($still -join ', ')) }
+}
 
-# 4. Remove the installed EFI from the ESP (only our file/folder).
-if (Test-Path "$EspDrive\EFI\30HX\BOOTX64.EFI") {
-    $sha = (Get-FileHash "$EspDrive\EFI\30HX\BOOTX64.EFI" -Algorithm SHA256).Hash
-    Remove-Item -LiteralPath "$EspDrive\EFI\30HX\BOOTX64.EFI" -Force
-    Write-Host "[+] removed $EspDrive\EFI\30HX\BOOTX64.EFI (sha256=$sha)"
-    if (-not (Get-ChildItem "$EspDrive\EFI\30HX" -ErrorAction SilentlyContinue)) {
-        Remove-Item -LiteralPath "$EspDrive\EFI\30HX" -Force -ErrorAction SilentlyContinue
+# 4. Remove our files from the ESP (unlock EFI + the VBIOS dumper fallback files).
+if (-not (Test-Path "$EspDrive\")) {
+    $esp = Get-Partition | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | Select-Object -First 1
+    if ($esp) {
+        $esp | Add-PartitionAccessPath -AccessPath "$EspDrive\" -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
     }
+}
+$espDir = "$EspDrive\EFI\30HX"
+if (Test-Path $espDir) {
+    foreach ($f in 'BOOTX64.EFI', 'VBIOSDUMP.EFI', 'VBIOSDUMP.TXT', 'VBIOS_RAW.ROM') {
+        $p = Join-Path $espDir $f
+        if (Test-Path -LiteralPath $p) {
+            if ($f -eq 'BOOTX64.EFI') {
+                $sha = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+                Remove-Item -LiteralPath $p -Force
+                Write-Host "[+] removed $p (sha256=$sha)"
+            } else {
+                Remove-Item -LiteralPath $p -Force
+                Write-Host "[+] removed $p"
+            }
+        }
+    }
+    if (-not (Get-ChildItem $espDir -ErrorAction SilentlyContinue)) {
+        Remove-Item $espDir -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 5. Remove the TPC/SM unlock policy file (default = unlock when absent).
+$tpcCfg = "$EspDrive\EFI\40HX\TPC.CFG"
+if (Test-Path -LiteralPath $tpcCfg) {
+    Remove-Item -LiteralPath $tpcCfg -Force
+    Write-Host "[+] removed $tpcCfg"
 }
 
 Write-Host ''
 Write-Host 'Uninstall complete. Reboot to return to the previous GPU state.'
+Write-Host 'Kept: C:\ProgramData\cmp-display\vbios.rom (your stock VBIOS backup) and tool/build caches,'
+Write-Host 'so CMP30HX-Setup.exe can reinstall later without a VBIOS file or a capture.'

@@ -36,7 +36,7 @@ installed via rustup when missing.  Network access is required.
   4. Build the 5-write V67 payload (efi/make_payload.py; pinned 46d7e34c...).
   5. Clone Cyridd/cmpunlocker at dcdf63d, apply efi/cmpunlocker-30hx-display.patch,
      install the Rust GNU UEFI toolchain if missing (via rustup), and build
-     cmp40-unlock-full.efi (544,256 bytes; the tested build is 15E8AC36...,
+     cmp40-unlock-full.efi (545,792 bytes; the tested build is 7C6A4E2A...,
      rebuilds differ only in PE header timestamp bytes).
   6. Run scripts/install_display.ps1 (ESP EFI, override ROM, registry profile,
      SYSTEM task, BootNext, post-install self-check).
@@ -55,6 +55,14 @@ boot VBIOSDUMP.EFI to capture the VBIOS from the card (exit code 42).
 .PARAMETER ResumeExe
 With -AutoDump: executable relaunched (with --resume) by a one-shot AtLogon
 scheduled task after the dump boot, so the GUI installer continues by itself.
+
+.PARAMETER ResumeArgs
+Arguments passed to -ResumeExe by the AtLogon resume task (default "--resume").
+
+.PARAMETER NoTpcUnlock
+Do NOT unlock TPC/SM cores (开核): writes EFI\40HX\TPC.CFG=0 so the EFI keeps
+the stock fuse configuration.  Default (switch absent) unlocks non-defective
+TPCs (24 SM on this card), which has been the default behaviour so far.
 
 .PARAMETER BooterBtl1
 Optional: a booter_load_tu11x.bin already downloaded (skips the nv-uefi-unlocker
@@ -86,6 +94,8 @@ param(
     [switch]$ForceAutoTools,
     [switch]$AutoDump,
     [string]$ResumeExe = '',
+    [string]$ResumeArgs = '--resume',
+    [switch]$NoTpcUnlock,
     [switch]$SkipInstall,
     [switch]$SkipVerify,
     [switch]$ForceRebuild
@@ -127,7 +137,7 @@ $PinBooter = 'BE0E00CA9379023438AD6466D9D9F38B2C97F694D54D154553E46479EDC96AF0'
 $PinRom = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 $PinPayloadC = '46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267'
 $PinRomC = '585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd'
-$TestedEfiSha = '15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8'
+$TestedEfiSha = '7C6A4E2A22FCD69A9CB6DDC4A597640E65B0B00605D03D278DB277E9EF78D471'
 
 function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host ('[+] ' + $m) -ForegroundColor Green }
@@ -481,14 +491,14 @@ if (-not $EnsureToolsOnly -and $AutoDump -and -not $StockVbios) {
                 $taskName = 'CMP30HX-DumpResume'
                 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
                 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-                $action = New-ScheduledTaskAction -Execute $ResumeExe -Argument '--resume'
+                $action = New-ScheduledTaskAction -Execute $ResumeExe -Argument $ResumeArgs
                 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
                 $trigger.Delay = 'PT15S'
                 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
                 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 45)
                 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force `
                     -Description 'CMP 30HX: resume the installer once after the VBIOS auto-dump boot' | Out-Null
-                Ok ("auto-resume task registered: {0} --resume (next logon)" -f $ResumeExe)
+                Ok ("auto-resume task registered: {0} {1} (next logon)" -f $ResumeExe, $ResumeArgs)
             } catch {
                 Write-Host ("    could not register auto-resume task: " + $_.Exception.Message)
             }
@@ -600,7 +610,7 @@ if (-not (Test-Path -LiteralPath $efiOut)) { Die "EFI output missing: $efiOut" }
 $efiLen = (Get-Item -LiteralPath $efiOut).Length
 $efiSha = (Get-FileHash -LiteralPath $efiOut -Algorithm SHA256).Hash
 Write-Host ("    built len={0} sha256={1}" -f $efiLen, $efiSha)
-if ($efiLen -ne 544256) { Write-Warning "unexpected EFI size $efiLen (tested build is 544256 bytes)" }
+if ($efiLen -ne 545792) { Write-Warning "unexpected EFI size $efiLen (tested build is 545792 bytes)" }
 if ($efiSha -ne $TestedEfiSha) {
     Write-Host "    note: sha differs from the tested build only in PE header timestamp bytes (expected for rebuilds)."
 }
@@ -618,6 +628,7 @@ Step '6/6 install (install_display.ps1)'
 $instArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $here 'install_display.ps1'),
               '-EfiPath', $efiOut, '-StockVbios', $StockVbios)
 if ($SkipVerify) { $instArgs += '-SkipVerify' }
+if ($NoTpcUnlock) { $instArgs += '-NoTpcUnlock' }
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & powershell.exe @instArgs | ForEach-Object { Write-Host ("    " + $_) }
 $code = $LASTEXITCODE

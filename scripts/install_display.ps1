@@ -24,7 +24,8 @@ param(
     [Parameter(Mandatory = $true)][string]$StockVbios,
     [string]$EspDrive = 'Q:',
     [string]$InstallDir = 'C:\ProgramData\cmp-display',
-    [switch]$SkipVerify
+    [switch]$SkipVerify,
+    [switch]$NoTpcUnlock
 )
 $ErrorActionPreference = 'Stop'
 
@@ -35,7 +36,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 
 $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
-$EfiSha = '15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8'
+$EfiSha = '7C6A4E2A22FCD69A9CB6DDC4A597640E65B0B00605D03D278DB277E9EF78D471'
 $VbiosSha = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 
 function Find-Python {
@@ -78,6 +79,20 @@ if ($gotEfi -ne $EfiSha) {
     Write-Warning "EFI SHA-256 differs from the tested build ($EfiSha); continuing with your local build."
 }
 
+# 1b. TPC/SM core-unlock option (开核): EFI policy file \EFI\40HX\TPC.CFG.
+#     "=1" unlocks non-defective TPCs (24 SM on this card), "=0" keeps the stock
+#     fuse configuration (no TPC disable bits cleared).  Default (no switch) = ON.
+$policyDir = "$EspDrive\EFI\40HX"
+New-Item -ItemType Directory -Force -Path $policyDir | Out-Null
+$tpcCfg = Join-Path $policyDir 'TPC.CFG'
+if ($NoTpcUnlock) {
+    [IO.File]::WriteAllText($tpcCfg, "CMP30HX_TPC_UNLOCK_V1=0`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] TPC/SM core unlock (开核): OFF  (EFI\40HX\TPC.CFG=0)'
+} else {
+    [IO.File]::WriteAllText($tpcCfg, "CMP30HX_TPC_UNLOCK_V1=1`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] TPC/SM core unlock (开核): ON   (EFI\40HX\TPC.CFG=1)'
+}
+
 # 2. Build the software VBIOS override.
 $romOut = Join-Path $InstallDir '30hx-display-override-final.rom'
 & $py (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py') $StockVbios -o $romOut
@@ -98,8 +113,14 @@ Get-ChildItem $classRoot -ErrorAction SilentlyContinue | ForEach-Object {
 if (-not $classKey) { throw 'NVIDIA CMP 30HX (10de:2189) display class key not found' }
 $short = $classKey -replace '^Microsoft\.PowerShell\.Core\\Registry::', ''
 $backupReg = Join-Path $InstallDir 'backup\reg-before-display.reg'
-& reg.exe export $short $backupReg /y | Out-Null
-Write-Host "[+] registry backup: $backupReg"
+if (-not (Test-Path -LiteralPath $backupReg)) {
+    # Keep the FIRST (pre-unlock, clean) backup across re-installs so uninstall
+    # always has a clean state to restore.
+    & reg.exe export $short $backupReg /y | Out-Null
+    Write-Host "[+] registry backup: $backupReg"
+} else {
+    Write-Host "[+] registry backup already exists (pre-unlock state kept): $backupReg"
+}
 
 Set-ItemProperty -Path $classKey -Name 'vbios' -Value ([IO.File]::ReadAllBytes($romOut)) -Type Binary
 $dwords = @{

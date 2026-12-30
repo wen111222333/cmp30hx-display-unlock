@@ -247,7 +247,7 @@ index 0000000..86f2b86
 +    ok
 +}
 diff --git a/windows/efi-rust/app/src/fuse.rs b/windows/efi-rust/app/src/fuse.rs
-index 6338d26..9d7f11c 100644
+index 6338d26..9d3e7b8 100644
 --- a/windows/efi-rust/app/src/fuse.rs
 +++ b/windows/efi-rust/app/src/fuse.rs
 @@ -107,6 +107,118 @@ pub fn capture_gates(mmio: &mut Mmio, profile: Profile) -> GateSnapshot {
@@ -369,7 +369,7 @@ index 6338d26..9d7f11c 100644
  pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Output) {
      let mut direct = DirectMmio(mmio);
      if let Some(reports) = fuse::recover_gates(&mut direct, snapshot) {
-@@ -119,6 +231,31 @@ pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Outp
+@@ -119,19 +231,44 @@ pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Outp
      }
  }
  
@@ -401,7 +401,10 @@ index 6338d26..9d7f11c 100644
  pub fn execute(
      pci: &mut Pci,
      mmio: &mut Mmio,
-@@ -128,10 +265,9 @@ pub fn execute(
+     snapshot: &GateSnapshot,
+     devid_swap: bool,
++    tpc_unlock: bool,
+     output: &mut Output,
  ) -> Result<(), Status> {
      let roots = RebarRoots::collect(pci).ok();
      let root_count = roots.as_ref().map_or(0, RebarRoots::count);
@@ -415,10 +418,12 @@ index 6338d26..9d7f11c 100644
      let trace = Trace::with_capacity(capacity)?;
      let mut shadow_vec = Vec::<u32>::new();
      shadow_vec
-@@ -153,6 +289,7 @@ pub fn execute(
+@@ -152,7 +289,8 @@ pub fn execute(
+         roots,
          trace,
      };
-     let report = fuse::run(&mut backend, snapshot, shadows, devid_swap);
+-    let report = fuse::run(&mut backend, snapshot, shadows, devid_swap);
++    let report = fuse::run_with_tpc(&mut backend, snapshot, shadows, devid_swap, tpc_unlock);
 +    handoff_cleanup(backend.mmio, output);
      if report.result.is_err() {
          output.diagnostic();
@@ -462,6 +467,39 @@ index 38054bc..64bcc8d 100644
                  targets += 1;
              }
              Ok::<(), Status>(())
+diff --git a/windows/efi-rust/app/src/policy.rs b/windows/efi-rust/app/src/policy.rs
+index 66504b5..2cc6e2f 100644
+--- a/windows/efi-rust/app/src/policy.rs
++++ b/windows/efi-rust/app/src/policy.rs
+@@ -85,6 +85,28 @@ pub fn devid_swap_requested() -> bool {
+     enabled
+ }
+ 
++#[cfg(feature = "unlock")]
++pub fn tpc_unlock_requested() -> bool {
++    let Ok(image) = protocol::<LoadedImage>(boot::image_handle()) else {
++        return true;
++    };
++    let policy = read_policy(
++        &image,
++        cstr16!("\\EFI\\40HX\\TPC.CFG"),
++        cmp40_efi_core::fuse::tpc_file_policy,
++    );
++    let enabled = cmp40_efi_core::fuse::tpc_unlock_requested(
++        image.load_options_as_bytes().unwrap_or(&[]),
++        policy.ok().flatten(),
++    );
++    crate::cprintln!(
++        "CMPUNLOCKER-TPC: POLICY file={:?} requested={}",
++        policy,
++        enabled
++    );
++    enabled
++}
++
+ #[cfg(feature = "unlock")]
+ pub fn display_requested(swap: bool) -> cmp40_efi_core::fuse::Profile {
+     use cmp40_efi_core::fuse::{self, Profile};
 diff --git a/windows/efi-rust/app/src/terminal.rs b/windows/efi-rust/app/src/terminal.rs
 index d229d17..29908ea 100644
 --- a/windows/efi-rust/app/src/terminal.rs
@@ -488,7 +526,7 @@ index d229d17..29908ea 100644
 +    status
  }
 diff --git a/windows/efi-rust/app/src/unlock.rs b/windows/efi-rust/app/src/unlock.rs
-index f99d824..a263644 100644
+index f99d824..c5320bd 100644
 --- a/windows/efi-rust/app/src/unlock.rs
 +++ b/windows/efi-rust/app/src/unlock.rs
 @@ -3,7 +3,7 @@
@@ -500,7 +538,15 @@ index f99d824..a263644 100644
      hardware::{Mmio, Pci},
      output::{Output, Trace},
      policy, rebar, terminal,
-@@ -95,13 +95,17 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -27,6 +27,7 @@ struct RunOptions {
+     rebar: bool,
+     fuse: Option<Profile>,
+     devid_swap: bool,
++    tpc_unlock: bool,
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -95,13 +96,17 @@ fn entry_variant(image: ComputeImage) -> Status {
      if let Err(error) = uefi::helpers::init() {
          return error.status();
      }
@@ -525,7 +571,16 @@ index f99d824..a263644 100644
          crate::console::disable();
      }
      let control = image.control;
-@@ -140,6 +144,10 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -132,6 +137,8 @@ fn entry_variant(image: ComputeImage) -> Status {
+     // when both binaries retain the same shared Fuse logging code.
+     crate::cprintln!("{}", image.fuse_banner);
+     let devid_swap = full && policy::devid_swap_requested();
++    // Optional TPC/SM core unlock (开核), policy file \EFI\40HX\TPC.CFG (default on).
++    let tpc_unlock = full && policy::tpc_unlock_requested();
+     let display = if full {
+         policy::display_requested(devid_swap)
+     } else {
+@@ -140,8 +147,13 @@ fn entry_variant(image: ComputeImage) -> Status {
      let mut options = RunOptions {
          boot: options,
          rebar: rebar_requested,
@@ -535,8 +590,11 @@ index f99d824..a263644 100644
 +        // below because the TU116 four-d27 payload is already gate-complete.
          fuse: full.then_some(Profile::Standard),
          devid_swap,
++        tpc_unlock,
      };
-@@ -253,7 +261,11 @@ fn run(
+     // Resolve all targets without any writes. No-device QEMU exits here.
+     let mut gpus = match Pci::discover_all() {
+@@ -253,7 +265,11 @@ fn run(
      image: ComputeImage,
  ) -> Result<(), Status> {
      let control = image.control;
@@ -549,7 +607,23 @@ index f99d824..a263644 100644
      output.write(format_args!(
          "LOG_FORMAT version=2 image_version={} trace_requested={}\n",
          env!("CARGO_PKG_VERSION"),
-@@ -459,6 +471,38 @@ fn unlock_one(
+@@ -441,7 +457,14 @@ fn unlock_one(
+         }
+         output.checkpoint(format_args!("CMPUNLOCKER: NATIVE_READY {:?}\n", control))?;
+         if let Some(ref gates) = fuse_gates {
+-            fuse::execute(pci, &mut io.mmio, gates, options.devid_swap, output)
++            fuse::execute(
++                pci,
++                &mut io.mmio,
++                gates,
++                options.devid_swap,
++                options.tpc_unlock,
++                output,
++            )
+         } else {
+             output.write(format_args!("CMPUNLOCKER-FUSE: SKIPPED ZERO control\n"))
+         }
+@@ -459,6 +482,38 @@ fn unlock_one(
              "CMPUNLOCKER-REBAR: SKIPPED no effective opt-in; stock BARs retained\n"
          ))?;
      }
@@ -588,7 +662,7 @@ index f99d824..a263644 100644
      Ok(())
  }
  
-@@ -511,17 +555,13 @@ fn prepare_and_execute(
+@@ -511,17 +566,13 @@ fn prepare_and_execute(
      let mut payload = Dma::allocate(slots, metadata::PAYLOAD_BYTES)?;
      payload.copy(image.payload);
      if let Some(profile) = fuse_profile {
@@ -614,7 +688,7 @@ index f99d824..a263644 100644
      payload.map_iommu(iommu, false)?;
      io.flush();
 diff --git a/windows/efi-rust/core/src/fuse.rs b/windows/efi-rust/core/src/fuse.rs
-index 331cb40..b388635 100644
+index 331cb40..b7a7e50 100644
 --- a/windows/efi-rust/core/src/fuse.rs
 +++ b/windows/efi-rust/core/src/fuse.rs
 @@ -57,6 +57,11 @@ pub const FUSE_CTRL_OPT_TPC_GPC0: u32 = 0x0002_1838;
@@ -629,7 +703,36 @@ index 331cb40..b388635 100644
  
  pub const TU106_GPC_COUNT: usize = 3;
  pub const TU106_TPC_PER_GPC: u32 = 6;
-@@ -354,7 +359,10 @@ pub fn gate_closed(v: u32) -> bool {
+@@ -269,6 +274,28 @@ pub fn devid_swap_requested(options: &[u8], file_policy: Option<bool>) -> bool {
+     file_policy.unwrap_or(false)
+ }
+ 
++/// Optional TPC/SM core unlock (开核).  EFI policy file \EFI\40HX\TPC.CFG:
++/// "CMP30HX_TPC_UNLOCK_V1=1\n" enables, "=0\n" disables; a missing or invalid
++/// file keeps the original behaviour (enabled).  Load options --tpc-unlock /
++/// --no-tpc-unlock override the file.
++pub fn tpc_file_policy(bytes: &[u8]) -> Option<bool> {
++    match bytes {
++        b"CMP30HX_TPC_UNLOCK_V1=1\n" => Some(true),
++        b"CMP30HX_TPC_UNLOCK_V1=0\n" => Some(false),
++        _ => None,
++    }
++}
++
++pub fn tpc_unlock_requested(options: &[u8], file_policy: Option<bool>) -> bool {
++    if has_load_option(options, "--no-tpc-unlock") {
++        return false;
++    }
++    if has_load_option(options, "--tpc-unlock") {
++        return true;
++    }
++    file_policy.unwrap_or(true)
++}
++
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+ pub enum PayloadError {
+     HandshakeMismatch,
+@@ -354,7 +381,10 @@ pub fn gate_closed(v: u32) -> bool {
  }
  
  pub fn bar_ready(boot0: u32) -> bool {
@@ -641,7 +744,7 @@ index 331cb40..b388635 100644
  }
  
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-@@ -419,6 +427,19 @@ impl<T: Io> MmioIo for PcieMmio<'_, T> {
+@@ -419,6 +449,19 @@ impl<T: Io> MmioIo for PcieMmio<'_, T> {
      }
  }
  
@@ -661,7 +764,7 @@ index 331cb40..b388635 100644
  pub fn restore_gates(
      io: &mut impl MmioIo,
      snapshot: &GateSnapshot,
-@@ -445,6 +466,19 @@ pub fn restore_gates(
+@@ -445,6 +488,19 @@ pub fn restore_gates(
              };
              continue;
          }
@@ -681,7 +784,43 @@ index 331cb40..b388635 100644
          if gate_open(got) {
              io.write32(gate.addr, restore);
              let after = io.read32(gate.addr);
-@@ -713,7 +747,7 @@ pub fn run(
+@@ -645,6 +701,19 @@ pub fn run(
+     snapshot: &GateSnapshot,
+     shadows: &mut [u32; FUSE_SHADOW_COUNT],
+     devid_swap: bool,
++) -> Report {
++    run_with_tpc(io, snapshot, shadows, devid_swap, true)
++}
++
++/// Same as `run`, with the optional TPC/SM core unlock (开核) switch.
++/// `tpc_unlock == false` leaves the TPC disable fuse shadows untouched (stock
++/// SM configuration); display, video-engine and Gen3 handling still run.
++pub fn run_with_tpc(
++    io: &mut impl Io,
++    snapshot: &GateSnapshot,
++    shadows: &mut [u32; FUSE_SHADOW_COUNT],
++    devid_swap: bool,
++    tpc_unlock: bool,
+ ) -> Report {
+     let mut report = Report {
+         result: Ok(()),
+@@ -680,7 +749,14 @@ pub fn run(
+         display: DisplayProbeReport::default(),
+     };
+ 
+-    let work_result = execute_body(io, shadows, devid_swap, snapshot.profile, &mut report);
++    let work_result = execute_body(
++        io,
++        shadows,
++        devid_swap,
++        tpc_unlock,
++        snapshot.profile,
++        &mut report,
++    );
+ 
+     let (gates, gates_ok) = restore_gates(&mut PcieMmio(io), snapshot);
+     report.gates = gates;
+@@ -713,7 +789,7 @@ pub fn run(
      report.lcap2 = io.mmio_read(XVE_LINK_CAP2);
      report.vsec = io.mmio_read(XVE_VSEC_DEVICE);
      report.xp0 = io.mmio_read(XP3G_STATUS0);
@@ -690,7 +829,15 @@ index 331cb40..b388635 100644
      {
          report.result = Err(Error::CapabilityNotPersistent);
          return report;
-@@ -766,11 +800,12 @@ fn execute_body(
+@@ -733,6 +809,7 @@ fn execute_body(
+     io: &mut impl Io,
+     shadows: &mut [u32; FUSE_SHADOW_COUNT],
+     devid_swap: bool,
++    tpc_unlock: bool,
+     profile: Profile,
+     report: &mut Report,
+ ) -> Result<(), Error> {
+@@ -766,11 +843,12 @@ fn execute_body(
      report.wdata = wdata;
  
      if !bar_ready(io.mmio_read(0))
@@ -704,7 +851,7 @@ index 331cb40..b388635 100644
              .all(|g| gate_open(io.mmio_read(g.addr)))
          || poison(ctrl)
          || (ctrl & FUSE_CTRL_STATE_MASK) != FUSE_CTRL_STATE_IDLE
-@@ -803,6 +838,13 @@ fn execute_body(
+@@ -803,6 +881,13 @@ fn execute_body(
              || off == FUSE_OPT_TPC_GPC0_DISABLE
              || off == FUSE_OPT_TPC_GPC1_DISABLE
              || off == FUSE_OPT_TPC_GPC2_DISABLE
@@ -718,10 +865,12 @@ index 331cb40..b388635 100644
              || (devid_swap
                  && (off == FUSE_OPT_DEVID_SW_OVR_DIS
                      || off == FUSE_OPT_PCIE_DEVIDA
-@@ -830,6 +872,13 @@ fn execute_body(
+@@ -830,21 +915,32 @@ fn execute_body(
      for index in 0..FUSE_OPT_SM_SPEED_SELECT_COUNT as u32 {
          io.mmio_write(FUSE_OPT_SM_SPEED_SELECT_START + index * 4, 0);
      }
+-
+-    // Unlock only non-defective, non-CP-disabled TPCs across GPC0..2.
 +    // EXPERIMENTAL 30HX video-engine unlock (NVIDIA-patcher #638).
 +    // Retail GTX 1660 SUPER reads OPT_NVDEC_DISABLE=0, OPT_NVENC_DISABLE=0
 +    // (STATUS 0x6 / 0x2); this CMP 30HX stock is OPT 0x7 / 0x3 and status
@@ -729,10 +878,41 @@ index 331cb40..b388635 100644
 +    io.mmio_write(FUSE_OPT_NVDEC_DISABLE, 0);
 +    io.mmio_write(FUSE_OPT_NVENC_DISABLE, 0);
 +    io.mmio_write(FUSE_OPT_VIDEO_21274, 0);
- 
-     // Unlock only non-defective, non-CP-disabled TPCs across GPC0..2.
++
++    // Unlock only non-defective, non-CP-disabled TPCs across GPC0..2 (开核).
++    // Optional: policy \EFI\40HX\TPC.CFG = 0 (or --no-tpc-unlock) keeps the
++    // stock TPC fuse configuration.
      let mut tpc_unlocked = 0u32;
-@@ -921,12 +970,21 @@ fn execute_body(
+-    for &(opt_dis, defective, dis_cp, ctrl_off, _) in &TPC_REGS {
+-        let dis = io.mmio_read(opt_dis);
+-        let def = io.mmio_read(defective);
+-        let cp = io.mmio_read(dis_cp);
+-        if bad(dis) || bad(def) || bad(cp) {
+-            continue;
+-        }
+-        let safe = dis & (def | cp);
+-        if safe != dis {
+-            io.mmio_write(opt_dis, safe);
+-            io.mmio_write(ctrl_off, 0);
+-            tpc_unlocked += ((dis & !safe) & TU106_TPC_MASK).count_ones();
++    if tpc_unlock {
++        for &(opt_dis, defective, dis_cp, ctrl_off, _) in &TPC_REGS {
++            let dis = io.mmio_read(opt_dis);
++            let def = io.mmio_read(defective);
++            let cp = io.mmio_read(dis_cp);
++            if bad(dis) || bad(def) || bad(cp) {
++                continue;
++            }
++            let safe = dis & (def | cp);
++            if safe != dis {
++                io.mmio_write(opt_dis, safe);
++                io.mmio_write(ctrl_off, 0);
++                tpc_unlocked += ((dis & !safe) & TU106_TPC_MASK).count_ones();
++            }
+         }
+     }
+     io.delay_us(100);
+@@ -921,12 +1017,21 @@ fn execute_body(
          return Err(Error::ShadowVerify);
      }
  
@@ -755,7 +935,7 @@ index 331cb40..b388635 100644
              || io.config_read(Device::Gpu, 0) != xve_id
          {
              return Err(Error::ShadowVerify);
-@@ -937,36 +995,41 @@ fn execute_body(
+@@ -937,36 +1042,41 @@ fn execute_body(
          display::run(io, &mut report.display)?;
      }
  
