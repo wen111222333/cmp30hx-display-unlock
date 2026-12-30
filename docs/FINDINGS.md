@@ -147,56 +147,67 @@ fixing the EFI, re-arm manually (`display_bootnext_arm.py`) or rerun
   PCIe 2.0 x16 cannot exceed ~6.4 GB/s, so the link is genuinely Gen3.
 - See `evidence/final-verify.txt` and `evidence/pcie-gen3-verify.txt`.
 
-## 9. PCIe Gen3: what is and is not needed (observed, not forced)
+﻿## 9. PCIe Gen3: how it is enabled (RM speed request from a boot task)
 
 - The EFI log's `LCAP=00453d02 / gpu_tls=false` is the state **before** the
   Windows driver loads. The 5-write display payload only opens `DEBUGCTRL_PLM`
   and `FLOORSWEEP_PLM`; the fuse-shadow stage clears the three Gen3 disable
   shadows (`g3=0 g23=0 bg3=0`: `OPT_DISABLE_GEN3_SPEED` 0x21250,
   `OPT_PCIE_BOOT_GEN23_DISABLE` 0x2157c, `OPT_PCIE_BOOT_GEN3_DISABLE` 0x21580).
+  The EFI does **not** need `XVE_B_PLM` / `XP3G_PLM0` or Gen3 policy writes.
 - After driver load `nvlddmkm` (with `RMPcieLinkSpeed=5` in the display class
   key) applies its own PCIe policy: RM `BUS_GET_INFO_V2` reports `cap=Gen3`,
   `max=Gen3`, `speedChangesDisabled=false` even though the EFI-time LCAP is
-  0x00453d02. No XVE/XP3G policy writes or LnkCtl2 target-speed writes from
-  the EFI are required on TU116, so the payload does not need `XVE_B_PLM` /
-  `XP3G_PLM0`.
-- **The link then trains to Gen3 x16 (8.0 GT/s) on most boots, but not all.**
-  Measured on the test board (2026-12-30): 6 of 8 boots came up Gen3 x16
-  (RM `cur=Gen3 x16`, raw `caps=00454d03 sta=11030140 gen=00022000`; CUDA
-  pinned copies 12.1-12.7 GB/s H2D/D2H, 256 MiB round-trip PASS) and 2 of 8
-  boots (12:43, 12:47) stayed at Gen2 x16 (`caps=00453d03 sta=11020140
-  gen=00012000`, 6.7 GB/s) with the same EFI and registry. The EFI binary was
-  interchangeable: the tested 15E8AC36 build and a one-click rebuild
-  (F16498ED, differing only in the COFF timestamp + PDB GUID) both produced
-  Gen3 x16 on later boots.
-- When the link is at Gen2, RM `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)` does
-  not upgrade it: elevated returns `0x40 NV_ERR_INVALID_STATE` (non-elevated
-  `0x1B NV_ERR_INSUFFICIENT_PERMISSIONS`); the link stays Gen2 until a later
-  warm reboot re-trains (observed: the next reboots returned to Gen3 x16).
-  `SET_PCIE_SPEED(2)` from Gen2 also returned 0x40 (elevated) - not retried.
+  0x00453d02. At that point the link itself sits at **Gen1 x16** (or Gen2 x16):
+  e.g. raw `caps=00453d03 sta=11010140` / `cur=Gen1 x16, max=Gen3 x16`.
+- **The Gen3 link is produced by a Windows boot task that sends the RM speed
+  request.** `install_display.ps1` compiles `tools/gen3set/Gen3Set.cs` (Windows
+  built-in .NET Framework `csc.exe`, no SDK) to
+  `C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe` and registers the SYSTEM
+  AtStartup task `CMP30HX-Gen3Speed`:
+  `CMP30HX-Gen3Set.exe --gen 3 --wait 30`. The tool opens `\\.\NvAdminDevice`,
+  allocates an RM session (NV01_ROOT_CLIENT -> NV01_DEVICE_0 -> NV20_SUBDEVICE_0),
+  matches the GPU by `NV2080_CTRL_BUS_GET_PCI_INFO` device id `0x218910DE`, queries
+  `NV2080_CTRL_BUS_GET_INFO_V2` and, when the link is below Gen3, issues
+  `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)` (`0x20801805`), retrying every second
+  up to `--wait` seconds (log: `C:\ProgramData\cmp-display\gen3-set.log`).
+- Verified on the test board (2026-12-30 13:26 boot): with the boot task not
+  running the link came up `cur=Gen1 x16 max=Gen3 x16 cap=Gen3`; running the
+  tool as administrator (`--gen 3 --wait 30`) gave
+  `SET_PCIE_SPEED(3) status=0x0` and `after cur=Gen3 x16`; CUDA pinned copies
+  then measured 12.14 GB/s H2D / 12.57 GB/s D2H (256 MiB integrity PASS).
+- Earlier observations explained: on several boots (12:15-12:36, 13:05-13:15)
+  the link was Gen3 x16 while on others (12:43, 12:47) it stayed Gen2 x16.
+  That variation came from an old third-party "CMP30HX Unlocker v1.1" boot
+  task (`CMP30HX-PCIe-Speed` -> `CMP30HXUnlocker.exe --set-gen 3 --wait 30`)
+  that happened to succeed on some boots and not others. It is not part of
+  this repo and is now replaced: `install_display.ps1` disables
+  `CMP30HX-PCIe-Speed` (if present), and `uninstall_display.ps1` removes the
+  new task/exe.
+- Calling `SET_PCIE_SPEED(3)` when the link is already at Gen2 returned
+  `0x40 NV_ERR_INVALID_STATE` in manual tests (non-elevated calls return
+  `0x1B NV_ERR_INSUFFICIENT_PERMISSIONS`; the boot task runs elevated as
+  SYSTEM). The `--wait` retry loop covers driver-ready timing at boot; a
+  reboot resets the link so the boot task can retry from Gen1/Gen2.
 - `nvidia-smi -q` on this card/driver prints a misleading
   `PCIe Generation Current: 1 / Device Current: 1 / Device Max: 1 / Host Max: 3`
-  in **both** the Gen3 and the Gen2 states; use RM `BUS_GET_INFO_V2` and/or
-  `scripts/pcie_bw_test.py` instead.
-- Tested alternatives that were rejected (all aimed at forcing the policy
-  from the EFI, which needs 7 payload writes = 4 gates + RESET_PLM + WPR2
-  HI/LO):
+  in all link states; use `scripts/pcie_bw_test.py` or
+  `CMP30HX-Gen3Set.exe --status` instead.
+- Rejected EFI-side alternatives (all aimed at forcing Gen3 policy from the
+  EFI, which needs 7 payload writes = 4 gates + RESET_PLM + WPR2 HI/LO; the
+  TU116 0x18-frame payload chain cannot fit 7 writes plus the proven 0xD27
+  cleanup terminal - only 8 words remain at DMEM 0xFFE0):
   - Host (EFI) cannot open `XVE_B_PLM`/`XP3G_PLM0` by writing `0xffffffff`
     (read-back stays `ffffff8f`).
-  - 7-write payloads do not fit the TU116 `0x18`-frame chain together with the
-    proven 0xD27 cleanup terminal (terminal slot moves to DMEM 0xFFE0, only 8
-    words left).  Forcing them gave:
-    - direct `0x1CDD` terminal: EFI and handoff cleanup succeed, Windows driver
-      Code 43 (D27's `0x8E18`/`0x8E08` PRI submits are skipped);
-    - host reproducing those two service submits by writing `0xD200`/`0xD100`
-      from the EFI (`HANDOFF_PRI PRE/POST` log): read-back of `0xD100` became
-      `0x00008e00` (not the written value) and the driver still gave Code 43;
-    - direct `0x7EAA` park exit or the stock completion terminal `0x7E62`
-      (`mbox0=5` in the simulator): on silicon the Booter never halts
-      (`first_halt_us=None`, `MailboxStatus observed=0x31`);
-    - a 6-write Gen3 payload that skipped `WPR2_LO` halted and reached Windows
-      (LCAP=00453d03, gpu_tls=true) but Windows hung during early boot;
-    - a 6-write payload without `RESET_PLM` (host reset of SEC2 fails) or
-      without `WPR2_HI` (WPR2 window stays up) both gave Code 43.
+  - 7-write payload with a direct `0x1CDD` terminal: EFI and handoff cleanup
+    succeed, Windows driver Code 43 (D27's `0x8E18`/`0x8E08` PRI submits are
+    skipped); host-reproducing those submits via `0xD200`/`0xD100` writes
+    (HANDOFF_PRI log, `0xD100` read back `0x00008e00`) still gave Code 43.
+  - 7-write payload with the direct `0x7EAA` park exit or the stock
+    completion terminal `0x7E62` (`mbox0=5` in the simulator): on silicon the
+    Booter never halts (`first_halt_us=None`, `MailboxStatus observed=0x31`).
+  - 6-write Gen3 payload that skipped `WPR2_LO`: halted and reached Windows
+    (LCAP=00453d03, gpu_tls=true) but Windows hung in early boot; without
+    `RESET_PLM` or without `WPR2_HI` both gave Code 43.
   - None of these experiments is part of the shipped EFI; the tested display
     build and the clean-clone rebuild remain the only shipped EFI.

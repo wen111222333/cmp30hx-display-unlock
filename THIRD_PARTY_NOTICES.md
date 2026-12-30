@@ -42,6 +42,16 @@ It builds on work released by others; their licenses remain in force.
   adaptation, asset extraction scripts and boot persistence design that this
   work continues.
 
+## tools/gen3set/Gen3Set.cs
+
+- Original code of this repository (the PCIe Gen3 boot task). The RM escape
+  wire protocol it implements (`\\.\NvAdminDevice` IOCTLs, NVOS inline
+  packets, `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED`) was informed by the
+  `windows/tools/40hxcore` Go implementation in Cyridd/cmpunlocker (MIT, see
+  `licenses/cmpunlocker-MIT.txt`). It replaces the boot task of the older
+  third-party "CMP30HX Unlocker v1.1" package, which is not redistributed
+  here.
+
 ## Calibration data
 
 - `vbios/build_30hx_display_vbios.py` embeds small display calibration

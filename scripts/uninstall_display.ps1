@@ -24,9 +24,11 @@ function Find-Python {
     return $null
 }
 
-# 1. Remove the startup task.
+# 1. Remove the startup tasks.
 Unregister-ScheduledTask -TaskName 'CMP30HX-DisplayBootNext' -Confirm:$false -ErrorAction SilentlyContinue
-Write-Host '[+] task removed (if present)'
+Unregister-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Confirm:$false -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $InstallDir 'CMP30HX-Gen3Set.exe') -Force -ErrorAction SilentlyContinue
+Write-Host '[+] tasks removed (if present)'
 
 # 2. Clear BootNext and drop our one-shot slots from BootOrder.
 $py = Find-Python

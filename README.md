@@ -27,15 +27,19 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 | 核显 | 继续带 `H24F8` 1920×1080@120 Hz 副屏 |
 | DVI（J5/TMDS） | VBIOS 表已包含 TMDS/连接器配置，**未接显示器实测** |
 | 启动 | 重启自动生效（SYSTEM 任务重挂 `BootNext`），已连续多轮重启验证 |
-| PCIe 链路（驱动加载后） | **多数启动为 Gen3 x16（8.0 GT/s）**：RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1–12.5 GB/s** / D2H **12.5–12.7 GB/s**，256 MiB 往返校验 PASS。**少数启动会回落到 Gen2 x16（约 6.7 GB/s）**，详见下方说明 |
+| PCIe 链路 | **Gen3 x16（8.0 GT/s）**：SYSTEM 开机任务 `CMP30HX-Gen3Speed`（`CMP30HX-Gen3Set.exe --gen 3 --wait 30`）经 RM `BUS_SET_PCIE_SPEED(3)` 训练；RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1–12.5 GB/s** / D2H **12.5–12.7 GB/s**，256 MiB 往返校验 PASS |
 
-> 注：EFI 结束时的 `LCAP=00453d02`、`gpu_tls=false` 是驱动加载前的状态；`nvidia-smi -q`
-> 在本卡/本驱动上永远显示 `PCIe Generation Current: 1 / Device Max: 1`（Gen3 和 Gen2 时都这样，误导性；
-> 用 `scripts/pcie_bw_test.py` 或 RM 查询判断）。
-> 驱动以 `RMPcieLinkSpeed=5` 加载后自己做 PCIe 策略与链路训练（不需要 EFI 的 Gen3 payload 门/策略写）：
-> 观测到 8 次启动中 6 次训练到 Gen3 x16、2 次停在 Gen2 x16（同一 EFI/注册表）；停在 Gen2 时
-> 手动发 RM `SET_PCIE_SPEED(3)` 返回 `0x40 NV_ERR_INVALID_STATE`（无法从 Gen2 强制升级，非管理员为 `0x1B`），
-> 但下一次热重启通常会回到 Gen3。`verify_display.ps1` 不因 Gen2 判失败，只如实报告代际。
+> **PCIe 链路说明**：EFI 结束时的 `LCAP=00453d02`、`gpu_tls=false` 是驱动加载前的状态；EFI 不写 Gen3
+> payload 门/策略。驱动以 `RMPcieLinkSpeed=5` 加载后，RM 看到 `cap=Gen3 / max=Gen3`，但**开机时链路默认停在
+> Gen1 x16（或 Gen2 x16）**；随后 SYSTEM 任务 `CMP30HX-Gen3Speed` 运行 `C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe --gen 3 --wait 30`
+> （源码 `tools/gen3set/Gen3Set.cs`，安装器用 Windows 自带 `csc.exe` 编译），带等待重试地发 RM
+> `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)`：从 Gen1 发起时返回 `status=0x0`，链路训练到 Gen3 x16
+> （实测 12.1–12.6 GB/s）。若链路已经掉到 Gen2，该调用可能返回 `0x40 NV_ERR_INVALID_STATE`
+> （非管理员 `0x1B` 权限不足）；重启后任务会再次执行。之前测试中的“Gen3/Gen2 时有时无”就是这个旧版
+> 第三方任务 `CMP30HX-PCIe-Speed`（`CMP30HXUnlocker.exe --set-gen 3 --wait 30`）的成败所致，现已由本仓库
+> 自己的 `CMP30HX-Gen3Speed` + `CMP30HX-Gen3Set.exe` 取代（安装器会同时禁用旧任务）。
+> `nvidia-smi -q` 在本卡/本驱动上永远显示 `PCIe Generation Current: 1 / Device Max: 1`（Gen3/Gen2/Gen1 时都这样，
+> 误导性）；用 `scripts/pcie_bw_test.py` 或 `CMP30HX-Gen3Set.exe --status` 判断。
 
 验证摘录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt)、
 [`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
@@ -60,6 +64,8 @@ scripts/
   uefi_boot_helper.py              NVRAM BootNext/BootOrder 助手
   verify_display.ps1               安装后/重启后自检（设备/显示/PCIe Gen3 带宽）
   pcie_bw_test.py                  CUDA 锁页内存带宽/校验脚本（判断实际 PCIe 代际）
+tools/
+  gen3set/Gen3Set.cs               PCIe Gen3 链路设置器（RM BUS_SET_PCIE_SPEED，csc 编译，SYSTEM 开机任务）
 docs/
   FINDINGS.md                      根因与实验结论（WPR 落点、payload、ROM 校验和等）
   evidence/final-verify.txt        最终验证输出
@@ -144,6 +150,11 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
    `RMDisableOptimalPowerForPadlinkPll=1`、`RMI2cValidatedPortMask=0x3ff` 等）。
 5. **开机持久化**：板载固件在 BootNext 启动后会改写 BootOrder，故 EFI 槽不进
    BootOrder，由 SYSTEM 启动任务每次进系统后重挂一次性 `BootNext`。
+6. **PCIe Gen3**：另一个 SYSTEM 开机任务 `CMP30HX-Gen3Speed` 运行
+   `CMP30HX-Gen3Set.exe --gen 3 --wait 30`，等驱动就绪后经 `\\.\NvAdminDevice`
+   的 RM escape 发 `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)`，把链路从 Gen1
+   训练到 Gen3 x16（`status=0x0`）；失败时在 `--wait` 秒内每秒重试，并写入
+   `C:\ProgramData\cmp-display\gen3-set.log`。
 
 详细根因、实验过程与排错见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
@@ -183,10 +194,14 @@ window (`IMAGE_BYTES` 2 MiB instead of the 29 MiB GSP image size). A software
 30HX block checksums), and a SYSTEM startup task re-arms the one-shot BootNext
 each boot. Verified: 30HX DP drives a P2710R-PRO at 2560x1440@120 Hz as
 primary; `Display Active: Enabled`. DVI tables are patched but untested.
-After the Windows driver loads with `RMPcieLinkSpeed=5`, the link trains to
-PCIe 3.0 x16 on most boots: RM `BUS_GET_INFO_V2` reports `cur=Gen3 x16 /
-max=Gen3 x16`, and CUDA pinned-memory copies measure 12.1-12.7 GB/s H2D/D2H
-with a 256 MiB round-trip pattern PASS. Some boots fall back to Gen2 x16
-(~6.7 GB/s); RM `SET_PCIE_SPEED(3)` does not upgrade a Gen2 link (0x40
-INVALID_STATE), a later warm reboot usually re-trains to Gen3. See
-`docs/evidence/pcie-gen3-verify.txt` and `docs/FINDINGS.md` section 9.
+The EFI itself does not touch PCIe Gen3 policy registers; after the driver
+loads with `RMPcieLinkSpeed=5`, RM reports `cap=Gen3 / max=Gen3` and the link
+idles at Gen1 x16. A SYSTEM boot task (`CMP30HX-Gen3Speed`, running
+`CMP30HX-Gen3Set.exe --gen 3 --wait 30`, source `tools/gen3set/Gen3Set.cs`)
+then asks RM (`NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED`) for Gen3: from Gen1 the
+call returns `status=0x0` and the link trains to PCIe 3.0 x16 - RM
+`BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16`, CUDA pinned copies 12.1-12.7
+GB/s H2D/D2H with a 256 MiB round-trip PASS. (`SET_PCIE_SPEED(3)` from an
+already-Gen2 link can return `0x40 INVALID_STATE`; the task retries for 30 s
+and runs again on the next boot.) See `docs/evidence/pcie-gen3-verify.txt` and
+`docs/FINDINGS.md` section 9.

@@ -127,6 +127,37 @@ Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Pr
     -Description 'Re-arm one-shot BootNext for CMP 30HX NOFLR display EFI' | Out-Null
 Write-Host "[+] scheduled task registered: $taskName"
 
+# 4b. PCIe Gen3 link setter.  After the EFI handoff the link comes up Gen1/Gen2
+#     (RM reports cap=Gen3/max=Gen3 with RMPcieLinkSpeed=5); a SYSTEM boot task
+#     runs CMP30HX-Gen3Set.exe, which asks RM (NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED)
+#     to train the link at Gen3 (8.0 GT/s).  Source: tools\gen3set\Gen3Set.cs,
+#     compiled with the Windows built-in .NET Framework C# compiler.
+$gen3Exe = Join-Path $InstallDir 'CMP30HX-Gen3Set.exe'
+$gen3Src = Join-Path $repoRoot 'tools\gen3set\Gen3Set.cs'
+$csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
+    & $csc /nologo /optimize+ "/out:$gen3Exe" $gen3Src | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gen3Exe)) { throw 'Gen3Set.exe compile failed' }
+    Write-Host ("[+] Gen3 link setter built: {0} ({1} bytes)" -f $gen3Exe, (Get-Item -LiteralPath $gen3Exe).Length)
+    $gen3Task = 'CMP30HX-Gen3Speed'
+    Unregister-ScheduledTask -TaskName $gen3Task -Confirm:$false -ErrorAction SilentlyContinue
+    $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 30'
+    $gen3Trigger = New-ScheduledTaskTrigger -AtStartup
+    $gen3Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
+    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger $gen3Trigger -Principal $gen3Principal -Settings $gen3Settings -Force `
+        -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3)' | Out-Null
+    Write-Host "[+] scheduled task registered: $gen3Task"
+} else {
+    Write-Warning 'tools\gen3set\Gen3Set.cs or csc.exe missing; Gen3 boot task NOT registered'
+}
+# Retire the old third-party CMP30HXUnlocker Gen3 task if it is still enabled.
+$oldGen3 = Get-ScheduledTask -TaskName 'CMP30HX-PCIe-Speed' -ErrorAction SilentlyContinue
+if ($oldGen3 -and $oldGen3.State -ne 'Disabled') {
+    Disable-ScheduledTask -TaskName 'CMP30HX-PCIe-Speed' -ErrorAction SilentlyContinue | Out-Null
+    Write-Host '[+] old task CMP30HX-PCIe-Speed disabled (replaced by CMP30HX-Gen3Speed)'
+}
+
 # 5. Arm BootNext for the next boot.
 Remove-Item -LiteralPath (Join-Path $InstallDir 'display-autostart.log') -Force -ErrorAction SilentlyContinue
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File (Join-Path $InstallDir 'display_autostart.ps1')

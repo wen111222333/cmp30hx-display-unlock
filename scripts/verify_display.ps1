@@ -86,11 +86,13 @@ if ($py -and (Test-Path -LiteralPath $bwScript)) {
             $gen = if ($minBw -ge 9.0) { 'Gen3 x16' } elseif ($minBw -ge 4.5) { 'Gen2 x16' } else { 'below Gen2' }
             $lines.Add(("PCIe bandwidth  : H2D {0} GB/s, D2H {1} GB/s -> {2}" -f $h2d, $d2h, $gen))
             if ($minBw -ge 9.0) {
-                $lines.Add('link note       : Gen3 x16 active (RM reports cap=Gen3/max=Gen3; nvidia-smi Current/Device fields are misleading)')
+                $lines.Add('link note       : Gen3 x16 active (set by SYSTEM boot task CMP30HX-Gen3Speed; nvidia-smi Current/Device fields are misleading)')
             } elseif ($minBw -ge 4.5) {
-                $lines.Add('link note       : Gen2 x16 active. RM usually reports cap=Gen3/max=Gen3 after driver load, but some boots')
-                $lines.Add('                  fall back to Gen2 and SET_PCIE_SPEED(3) then returns 0x40 INVALID_STATE; a warm reboot')
-                $lines.Add('                  usually re-trains to Gen3. This is not a display-unlock failure.')
+                $lines.Add('link note       : Gen2 x16 active. The Gen3 link is set by the SYSTEM boot task CMP30HX-Gen3Speed')
+                $lines.Add('                  (CMP30HX-Gen3Set.exe --gen 3 --wait 30). If the link sits at Gen2, run it as administrator:')
+                $lines.Add('                  & "C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe" --gen 3 --wait 30')
+                $lines.Add('                  (a link already at Gen2 may refuse SET_PCIE_SPEED with 0x40 INVALID_STATE; a reboot resets it).')
+                $lines.Add('                  This is not a display-unlock failure.')
             } else {
                 $lines.Add('link note       : bandwidth below Gen2 x16 - check the PCIe slot/link')
                 $ok = $false

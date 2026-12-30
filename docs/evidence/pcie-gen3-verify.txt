@@ -70,15 +70,39 @@ System
    nvidia-smi printed "Current: 1 / Device Current: 1 / Device Max: 1 / Host Max: 3"
    in both the Gen3 and the Gen2 states.
 
+7) Root cause of the Gen3/Gen2 variation and the repository's own Gen3 task (13:26+)
+   A leftover third-party solution from an earlier session was still installed:
+     task CMP30HX-PCIe-Speed (SYSTEM, AtStartup)
+       -> C:\ProgramData\CMP30HXUnlocker\CMP30HXUnlocker.exe --set-gen 3 --wait 30
+     (old "CMP30HX Unlocker v1.1": C:\ProgramData\CMP30HXUnlocker, ESP loader
+      \EFI\CMP30HX\CMP30HX.EFI, ESP root payload files, tx.ini)
+   That task is what switched the link to Gen3 on some boots and failed on others
+   (12:43 / 12:47 stayed Gen2).  It is now replaced by the repository's own tool:
+     tools/gen3set/Gen3Set.cs -> CMP30HX-Gen3Set.exe (compiled by install_display.ps1
+       with Windows csc.exe), SYSTEM boot task CMP30HX-Gen3Speed:
+       CMP30HX-Gen3Set.exe --gen 3 --wait 30
+   Test (old task disabled, boot 13:26:46):
+     boot state (no setter task): RM cur=Gen1 x16, max=Gen3 x16, cap=Gen3
+     & CMP30HX-Gen3Set.exe --gen 3 --wait 30   (elevated)
+       -> SET_PCIE_SPEED(3) status=0x0
+       -> after: cur=Gen3 x16 max=Gen3 x16 cap=Gen3
+       -> CUDA: H2D 12.14 GB/s / D2H 12.57 GB/s (256 MiB integrity PASS)
+   Manual non-elevated call returns status 0x1B NV_ERR_INSUFFICIENT_PERMISSIONS;
+   from an already-Gen2 link SET_PCIE_SPEED(3) returned 0x40 NV_ERR_INVALID_STATE
+   (elevated).  The boot task runs as SYSTEM and retries every second for the
+   --wait window; a reboot resets the link so the request starts from Gen1/Gen2.
+
 Conclusion
-  With the 5-write display-unlock EFI (no XVE/XP3G gate opens, Gen3 policy stage
-  skipped), nvlddmkm in CPU-RM mode with RMPcieLinkSpeed=5 applies its own PCIe
-  policy after load (RM cap/max=Gen3) and the link trains to PCIe 3.0 x16
-  (8.0 GT/s) on most boots - 6 of 8 measured boots, 12.1-12.7 GB/s verified by
-  CUDA pinned copies - but it is not forced: 2 of 8 boots stayed at Gen2 x16
-  (6.7 GB/s) and RM SET_PCIE_SPEED(3) cannot upgrade a Gen2 link (0x40
-  NV_ERR_INVALID_STATE); later warm reboots re-trained to Gen3.  EFI-stage
-  LCAP=0x453d02 and nvidia-smi's "Current: 1" describe the pre-driver/idle state
-  only.  A forced Gen3 path (XVE/XP3G policy written by the EFI) would need 7
-  payload writes + a working terminal, which is not achievable with the current
-  TU116 0x18-frame payload layout (see docs/FINDINGS.md section 9).
+  The display-unlock EFI (5-write payload, no XVE/XP3G gate opens, Gen3 policy
+  stage skipped) plus nvlddmkm in CPU-RM mode with RMPcieLinkSpeed=5 leaves the
+  link at Gen1/Gen2 x16 with RM reporting cap=Gen3 / max=Gen3.  PCIe Gen3 x16
+  (8.0 GT/s) is enabled by the repository's own SYSTEM boot task
+  CMP30HX-Gen3Speed -> CMP30HX-Gen3Set.exe --gen 3 --wait 30, which sends
+  NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3): verified status=0x0 from Gen1 and
+  cur=Gen3 x16 after, with 12.1-12.7 GB/s CUDA pinned-copy throughput
+  (256 MiB integrity PASS).  The Gen3/Gen2 variation seen earlier came from a
+  leftover third-party CMP30HX Unlocker v1.1 task that is now disabled and
+  replaced.  EFI-stage LCAP=0x453d02, gpu_tls=false and nvidia-smi's
+  "Current: 1" describe pre-driver / idle state only.  Forcing Gen3 policy from
+  the EFI itself would need 7 payload writes + a working terminal, which the
+  TU116 0x18-frame payload layout cannot provide (docs/FINDINGS.md section 9).
