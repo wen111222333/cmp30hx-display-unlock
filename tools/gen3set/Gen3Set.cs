@@ -11,8 +11,18 @@
 //       /out:C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe Gen3Set.cs
 //
 // Usage:
-//   CMP30HX-Gen3Set.exe --gen 3 --wait 30     (boot task; exit 0 = Gen3 active)
+//   CMP30HX-Gen3Set.exe --gen 3 --wait 120    (boot task; exit 0 = Gen3 active)
 //   CMP30HX-Gen3Set.exe --status              (print link info, no change)
+//
+// Robustness:
+//  * retries until `--wait` seconds have elapsed (driver/RM not ready yet on a
+//    slow boot, GPU not yet attached, ...);
+//  * if the link came up at Gen2 and the first SET(3) does not reach Gen3,
+//    bounces through Gen1 (SET(1)) and asks for Gen3 again; if that still
+//    fails the original Gen2 speed is restored;
+//  * if RM itself reports max=Gen2 / cap=Gen2 (PCIe 2.0 slot, old chipset/CPU
+//    or a Gen2-only riser) it fails fast with an explicit message instead of
+//    retrying for the whole wait window.
 //
 using System;
 using System.Collections.Generic;
@@ -432,6 +442,16 @@ static class Gen3Set
                                 detail = "speedChangesDisabled=true: " + link.ToString();
                                 return -1;
                             }
+                            // Hardware / slot limit: RM itself says this link tops out
+                            // below Gen3 (e.g. a PCIe 2.0 chipset slot, old CPU or a
+                            // Gen2 mining riser).  No amount of retrying can help.
+                            if (link.MaxSpeed >= 1 && link.MaxSpeed < targetGen && link.CapGen < targetGen)
+                            {
+                                detail = string.Format(
+                                    "RM reports max=Gen{0} / cap=Gen{1}: this slot/chipset/riser is limited to PCIe Gen{0}, Gen{2} is not possible on this hardware: {3}",
+                                    link.MaxSpeed, link.CapGen, targetGen, link.ToString());
+                                return -1;
+                            }
                             byte[] setBuf = new byte[4];
                             Put32(setBuf, 0, targetGen);
                             uint setSt;
@@ -439,9 +459,38 @@ static class Gen3Set
                             Thread.Sleep(200);
                             RmLink after;
                             bool okQ = QueryLink(s, hSub, out after);
-                            detail = string.Format("SET_PCIE_SPEED({0}) status=0x{1:x}; before [{2}] after [{3}]",
-                                targetGen, setSt, link.ToString(), okQ ? after.ToString() : "query failed");
-                            if (okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 3 && after.CurSpeed <= 6)
+                            string bounce = "";
+                            bool reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 3 && after.CurSpeed <= 6;
+                            if (!reached && targetGen == 3 && link.CurSpeed == 2)
+                            {
+                                // Link came up at Gen2 (e.g. after a warm reset); RM can
+                                // reject Gen3 with 0x40 or leave it at Gen2.  Bounce
+                                // through Gen1 first, then ask for Gen3 again.
+                                byte[] b1 = new byte[4];
+                                Put32(b1, 0, 1);
+                                uint st1;
+                                s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, b1, out st1);
+                                Thread.Sleep(300);
+                                s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, setBuf, out setSt);
+                                Thread.Sleep(250);
+                                okQ = QueryLink(s, hSub, out after);
+                                reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 3 && after.CurSpeed <= 6;
+                                bounce = string.Format(" [bounce Gen1: SET(1) status=0x{0:x}, SET(3) status=0x{1:x}]", st1, setSt);
+                                if (!reached)
+                                {
+                                    // Do not leave the link slower than we found it.
+                                    byte[] b2 = new byte[4];
+                                    Put32(b2, 0, 2);
+                                    uint st2;
+                                    s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, b2, out st2);
+                                    Thread.Sleep(150);
+                                    okQ = QueryLink(s, hSub, out after);
+                                    bounce += string.Format(" [restore Gen2 status=0x{0:x}]", st2);
+                                }
+                            }
+                            detail = string.Format("SET_PCIE_SPEED({0}) status=0x{1:x}; before [{2}] after [{3}]{4}",
+                                targetGen, setSt, link.ToString(), okQ ? after.ToString() : "query failed", bounce);
+                            if (reached)
                                 return 1;
                             if (setSt == 0 && okQ && after.CurSpeed >= 3)
                                 return 1;

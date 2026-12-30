@@ -27,11 +27,11 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 | 核显 | 继续带 `H24F8` 1920×1080@120 Hz 副屏 |
 | DVI（J5/TMDS） | VBIOS 表已包含 TMDS/连接器配置，**未接显示器实测** |
 | 启动 | 重启自动生效（SYSTEM 任务重挂 `BootNext`），已连续多轮重启验证 |
-| PCIe 链路 | **Gen3 x16（8.0 GT/s）**：SYSTEM 开机任务 `CMP30HX-Gen3Speed`（`CMP30HX-Gen3Set.exe --gen 3 --wait 30`）经 RM `BUS_SET_PCIE_SPEED(3)` 训练；RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1–12.5 GB/s** / D2H **12.5–12.7 GB/s**，256 MiB 往返校验 PASS |
+| PCIe 链路 | **Gen3 x16（8.0 GT/s）**：SYSTEM 开机任务 `CMP30HX-Gen3Speed`（`CMP30HX-Gen3Set.exe --gen 3 --wait 120`）经 RM `BUS_SET_PCIE_SPEED(3)` 训练；RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1–12.5 GB/s** / D2H **12.5–12.7 GB/s**，256 MiB 往返校验 PASS |
 
 > **PCIe 链路说明**：EFI 结束时的 `LCAP=00453d02`、`gpu_tls=false` 是驱动加载前的状态；EFI 不写 Gen3
 > payload 门/策略。驱动以 `RMPcieLinkSpeed=5` 加载后，RM 看到 `cap=Gen3 / max=Gen3`，但**开机时链路默认停在
-> Gen1 x16（或 Gen2 x16）**；随后 SYSTEM 任务 `CMP30HX-Gen3Speed` 运行 `C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe --gen 3 --wait 30`
+> Gen1 x16（或 Gen2 x16）**；随后 SYSTEM 任务 `CMP30HX-Gen3Speed` 运行 `C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe --gen 3 --wait 120`
 > （源码 `tools/gen3set/Gen3Set.cs`，安装器用 Windows 自带 `csc.exe` 编译），带等待重试地发 RM
 > `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)`：从 Gen1 发起时返回 `status=0x0`，链路训练到 Gen3 x16
 > （实测 12.1–12.6 GB/s）。若链路已经掉到 Gen2，该调用可能返回 `0x40 NV_ERR_INVALID_STATE`
@@ -40,6 +40,21 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 > 自己的 `CMP30HX-Gen3Speed` + `CMP30HX-Gen3Set.exe` 取代（安装器会同时禁用旧任务）。
 > `nvidia-smi -q` 在本卡/本驱动上永远显示 `PCIe Generation Current: 1 / Device Max: 1`（Gen3/Gen2/Gen1 时都这样，
 > 误导性）；用 `scripts/pcie_bw_test.py` 或 `CMP30HX-Gen3Set.exe --status` 判断。
+
+> **有人报“PCIe 3.0 不成功”时先看这里**：
+> 1. 不要用 `nvidia-smi -q` 的 `PCIe Generation Current` 判断（本卡/本驱动永远显示 1，Gen3 时也是 1）。
+>    管理员 PowerShell 运行 `C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe --status`，看是否 `cur=Gen3 x16 max=Gen3 x16 cap=Gen3`；
+>    或运行 `verify_display.ps1` 看 CUDA 带宽：**Gen3 ≈ 12 GB/s，Gen2 ≈ 6.5–6.8 GB/s，Gen1 ≈ 3.2 GB/s**。
+> 2. 看 `C:\ProgramData\cmp-display\gen3-set.log` 最后几行：
+>    - `max=Gen2 / cap=Gen2` 并提示 `this slot/chipset/riser is limited to PCIe Gen2`：主板插槽/芯片组/CPU/延长线只有 PCIe 2.0，
+>      硬件上做不到 Gen3（软件无解；把卡换到 CPU 直连的 Gen3 x16 插槽，别用 Gen2 延长线/拆分卡）；
+>    - `status=0x1b`：权限不足（任务必须由 SYSTEM/管理员运行）；
+>    - `NvAdminDevice not available` / `CMP 30HX not found in RM yet`：NVIDIA 驱动还没就绪或没正常加载（先确认显示解锁已生效）；
+>      新版任务会等最多 120 秒，并在登录后再试一次；
+>    - `speedChangesDisabled=true`：驱动禁止改速（确认注册表 `RMPcieLinkSpeed=5` 已写入）；
+>    - 同时装过别的 30HX 解锁器（旧版 `CMP30HX Unlocker v1.1` 的 `CMP30HX-PCIe-Speed` 任务）会抢改链路，确保它已禁用/删除（本安装器会自动禁用）；
+>    - 旧版 Gen3Set 在个别主板（开机链路先停在 Gen2）可能设不上去；新版会先降 Gen1 再设 Gen3、失败时恢复 Gen2，并在硬件只支持 Gen2 时直接给出明确提示。
+>      让对方用最新压缩包重装一次再看 `gen3-set.log`；还把日志最后几行发出来即可判断。
 
 验证摘录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt)、
 [`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
@@ -204,7 +219,7 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
 5. **开机持久化**：板载固件在 BootNext 启动后会改写 BootOrder，故 EFI 槽不进
    BootOrder，由 SYSTEM 启动任务每次进系统后重挂一次性 `BootNext`。
 6. **PCIe Gen3**：另一个 SYSTEM 开机任务 `CMP30HX-Gen3Speed` 运行
-   `CMP30HX-Gen3Set.exe --gen 3 --wait 30`，等驱动就绪后经 `\\.\NvAdminDevice`
+   `CMP30HX-Gen3Set.exe --gen 3 --wait 120`，等驱动就绪后经 `\\.\NvAdminDevice`
    的 RM escape 发 `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)`，把链路从 Gen1
    训练到 Gen3 x16（`status=0x0`）；失败时在 `--wait` 秒内每秒重试，并写入
    `C:\ProgramData\cmp-display\gen3-set.log`。
@@ -290,7 +305,7 @@ primary; `Display Active: Enabled`. DVI tables are patched but untested.
 The EFI itself does not touch PCIe Gen3 policy registers; after the driver
 loads with `RMPcieLinkSpeed=5`, RM reports `cap=Gen3 / max=Gen3` and the link
 idles at Gen1 x16. A SYSTEM boot task (`CMP30HX-Gen3Speed`, running
-`CMP30HX-Gen3Set.exe --gen 3 --wait 30`, source `tools/gen3set/Gen3Set.cs`)
+`CMP30HX-Gen3Set.exe --gen 3 --wait 120`, source `tools/gen3set/Gen3Set.cs`)
 then asks RM (`NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED`) for Gen3: from Gen1 the
 call returns `status=0x0` and the link trains to PCIe 3.0 x16 - RM
 `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16`, CUDA pinned copies 12.1-12.7

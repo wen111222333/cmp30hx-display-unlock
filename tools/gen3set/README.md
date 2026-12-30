@@ -27,9 +27,9 @@ the boot task can request Gen3 again. Non-elevated callers get
 ## Usage
 
 ```powershell
-CMP30HX-Gen3Set.exe --gen 3 --wait 30     # boot task; exit 0 = Gen3 active
+CMP30HX-Gen3Set.exe --gen 3 --wait 120     # boot task; exit 0 = Gen3 active
 CMP30HX-Gen3Set.exe --status              # read-only link report (exit 0 = Gen3)
-CMP30HX-Gen3Set.exe --gen 3 --wait 30 --log C:\path\gen3-set.log
+CMP30HX-Gen3Set.exe --gen 3 --wait 120 --log C:\path\gen3-set.log
 ```
 
 Default log: `C:\ProgramData\cmp-display\gen3-set.log`.
@@ -47,7 +47,7 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ `
 ```
 
 The installer registers the SYSTEM AtStartup task `CMP30HX-Gen3Speed`
-(`CMP30HX-Gen3Set.exe --gen 3 --wait 30`) and disables the old
+(`CMP30HX-Gen3Set.exe --gen 3 --wait 120`) and disables the old
 `CMP30HX-PCIe-Speed` task if present. `uninstall_display.ps1` removes the
 task and the exe.
 

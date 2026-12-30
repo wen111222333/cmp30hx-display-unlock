@@ -156,8 +156,9 @@ Write-Host "[+] scheduled task registered: $taskName"
 
 # 4b. PCIe Gen3 link setter.  After the EFI handoff the link comes up Gen1/Gen2
 #     (RM reports cap=Gen3/max=Gen3 with RMPcieLinkSpeed=5); a SYSTEM boot task
-#     runs CMP30HX-Gen3Set.exe, which asks RM (NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED)
-#     to train the link at Gen3 (8.0 GT/s).  Source: tools\gen3set\Gen3Set.cs,
+#     runs CMP30HX-Gen3Set.exe --gen 3 --wait 120, which asks RM
+#     (NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED) to train the link at Gen3 (8.0 GT/s).
+#     Source: tools\gen3set\Gen3Set.cs,
 #     compiled with the Windows built-in .NET Framework C# compiler.
 $gen3Exe = Join-Path $InstallDir 'CMP30HX-Gen3Set.exe'
 $gen3Src = Join-Path $repoRoot 'tools\gen3set\Gen3Set.cs'
@@ -168,11 +169,17 @@ if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
     Write-Host ("[+] Gen3 link setter built: {0} ({1} bytes)" -f $gen3Exe, (Get-Item -LiteralPath $gen3Exe).Length)
     $gen3Task = 'CMP30HX-Gen3Speed'
     Unregister-ScheduledTask -TaskName $gen3Task -Confirm:$false -ErrorAction SilentlyContinue
-    $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 30'
+    # Wait up to 120 s for the driver/RM to become ready (slow boots), and run
+    # once more at logon (covers links reset after boot).  If RM reports the link
+    # is Gen2-limited, CMP30HX-Gen3Set.exe fails fast with a clear message in
+    # gen3-set.log; a link that came up at Gen2 is bounced via Gen1 first.
+    $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120'
     $gen3Trigger = New-ScheduledTaskTrigger -AtStartup
+    $gen3Logon = New-ScheduledTaskTrigger -AtLogOn
+    $gen3Logon.Delay = 'PT15S'
     $gen3Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
-    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger $gen3Trigger -Principal $gen3Principal -Settings $gen3Settings -Force `
+    $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3Logon) -Principal $gen3Principal -Settings $gen3Settings -Force `
         -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3)' | Out-Null
     Write-Host "[+] scheduled task registered: $gen3Task"
 } else {

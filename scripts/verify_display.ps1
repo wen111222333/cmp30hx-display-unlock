@@ -95,8 +95,8 @@ if ($py -and (Test-Path -LiteralPath $bwScript)) {
                 $lines.Add('link note       : Gen3 x16 active (set by SYSTEM boot task CMP30HX-Gen3Speed; nvidia-smi Current/Device fields are misleading)')
             } elseif ($minBw -ge 4.5) {
                 $lines.Add('link note       : Gen2 x16 active. The Gen3 link is set by the SYSTEM boot task CMP30HX-Gen3Speed')
-                $lines.Add('                  (CMP30HX-Gen3Set.exe --gen 3 --wait 30). If the link sits at Gen2, run it as administrator:')
-                $lines.Add('                  & "C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe" --gen 3 --wait 30')
+                $lines.Add('                  (CMP30HX-Gen3Set.exe --gen 3 --wait 120). If the link sits at Gen2, run it as administrator:')
+                $lines.Add('                  & "C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe" --gen 3 --wait 120')
                 $lines.Add('                  (a link already at Gen2 may refuse SET_PCIE_SPEED with 0x40 INVALID_STATE; a reboot resets it).')
                 $lines.Add('                  This is not a display-unlock failure.')
             } else {
