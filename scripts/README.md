@@ -12,6 +12,7 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 | `display_autostart.ps1` | SYSTEM AtStartup wrapper that calls `display_bootnext_arm.py` and logs to `C:\ProgramData\cmp-display\display-autostart.log` |
 | `display_bootnext_arm.py` | arms one-shot `BootNext` for the `CMP30HX NOFLR Display` EFI slot and keeps that slot out of `BootOrder` (`--uninstall` clears it) |
 | `uefi_boot_helper.py` | NVRAM BootNext/BootOrder helper (from cat3399/cmp40hx-display-unlock, MIT) |
+| `pcie_bw_test.py` | post-boot verification: CUDA pinned-memory bandwidth + integrity check to confirm the active PCIe generation (Gen3 x16 ~12 GB/s) |
 
 ## Install
 

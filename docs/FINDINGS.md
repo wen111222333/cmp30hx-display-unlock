@@ -131,4 +131,34 @@ falls through to Windows Boot Manager.
 - Windows QDC: NVIDIA LUID `DP_EXT` target `P2710R-PRO` 2560x1440@120 Hz
   (`pclk=497.75 MHz`) active with live scanlines, primary; Intel iGPU keeps
   `H24F8` 1920x1080@120 Hz as secondary
-- See `evidence/final-verify.txt`.
+- PCIe link after driver load: **Gen3 x16 (8.0 GT/s)**. RM
+  `NV2080_CTRL_CMD_BUS_GET_INFO_V2` raw `caps=00454d03 sta=11030140 gen=00022000`
+  -> `cur=Gen3 x16, max=Gen3 x16, cap=Gen3, speedChangesDisabled=false`.
+  CUDA pinned-memory copies (256 MiB): H2D 12.03-12.13 GB/s (96-97 Gbit/s),
+  D2H 12.53-12.61 GB/s (100-101 Gbit/s), 256 MiB pattern round-trip PASS.
+  PCIe 2.0 x16 cannot exceed ~6.4 GB/s, so the link is genuinely Gen3.
+- See `evidence/final-verify.txt` and `evidence/pcie-gen3-verify.txt`.
+
+## 9. PCIe Gen3: what is and is not needed
+
+- The EFI log's `LCAP=00453d02 / gpu_tls=false` is the state **before** the
+  Windows driver loads. The 5-write display payload only opens `DEBUGCTRL_PLM`
+  and `FLOORSWEEP_PLM`; the fuse-shadow stage clears the three Gen3 disable
+  shadows (`g3=0 g23=0 bg3=0`: `OPT_DISABLE_GEN3_SPEED` 0x21250,
+  `OPT_PCIE_BOOT_GEN23_DISABLE` 0x2157c, `OPT_PCIE_BOOT_GEN3_DISABLE` 0x21580).
+- With `RMPcieLinkSpeed=5` in the display class key, `nvlddmkm` preserves the
+  Gen3 capability and trains the link to 8.0 GT/s x16 during its own init.
+  No XVE/XP3G policy writes or LnkCtl2 target-speed writes from the EFI are
+  needed on TU116, so the payload does not need `XVE_B_PLM` / `XP3G_PLM0`.
+- `nvidia-smi -q` on this card/driver prints a misleading
+  `PCIe Generation Current: 1 / Device Current: 1 / Device Max: 1 / Host Max: 3`;
+  use RM `BUS_GET_INFO_V2` and/or `scripts/pcie_bw_test.py` instead.
+- Tested alternatives that were rejected (all with the 7-write requirement):
+  - Host (EFI) cannot open `XVE_B_PLM`/`XP3G_PLM0` by writing `0xffffffff`
+    (read-back stays `ffffff8f`).
+  - 7-write payloads do not fit the TU116 `0x18`-frame chain together with the
+    proven 0xD27 cleanup terminal (terminal slot moves to DMEM 0xFFE0, only 8
+    words left).  Forcing them gave either Code 43 (no PRI cleanup with a
+    direct `0x1CDD` terminal) or a SEC2 spin (`mailbox0=0x31`, direct 0x7EAA
+    park exit), and a 6-write Gen3 payload that skipped `WPR2_LO` hung Windows.
+  - These experiments are not part of the shipped EFI.

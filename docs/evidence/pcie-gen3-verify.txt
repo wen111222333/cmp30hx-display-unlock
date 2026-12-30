@@ -1,0 +1,64 @@
+CMP 30HX display unlock - PCIe link verification (2026-12-30, boot 12:24:23)
+
+System
+  GPU      : NVIDIA CMP 30HX (TU116, 10de:2189), VBIOS 90.16.58.00.21
+  Host     : MSI H81M-E33 (CPU PEG root port reports Host Max Gen3)
+  Driver   : 621.72 (32.0.16.2172), CPU-RM mode (EnableGpuFirmware=0, RmDisableGspLoad=1)
+  Registry : RMPcieLinkSpeed=5 (DWORD) in the display class key profile
+  EFI      : 15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8
+             (the published silent display build; 5-write payload, no Gen3 payload gates)
+
+1) EFI log L0000064 (state right before the Windows handoff, driver not loaded yet)
+     FUSE_PAYLOAD custom_tu116_four_gate=true gates=4
+     FUSE_SHADOWS restored=8 en=1 g3=0 g23=0 bg3=0 ttu=1 ss_or=0 tpc_unlk=1 sms=24 ...
+     CMPUNLOCKER-FUSE: RESULT Ok(()) LCAP=00453d02 LCAP2=0000000e VSEC=00001801 XP0=00000001 gpu_tls=false port_tls=false
+     CMPUNLOCKER: HANDOFF_READY Full
+   (LCAP 0x00453d02 is the pre-driver value: the three Gen3 disable fuse shadows are
+    already cleared by the fuse-shadow stage; the driver applies its own PCIe policy.)
+
+2) RM query after driver load (NV2080_CTRL_CMD_BUS_GET_INFO_V2 via \\.\NvAdminDevice,
+   NV2080_CTRL_BUS_GET_INFO_V2 entries 0x03=link caps, 0x07=link ctrl/status, 0x2D=gen info):
+     raw: count=3 caps=00454d03 sta=11030140 gen=00022000
+     caps  : max speed field 3 (8.0 GT/s), max width field 16 (x16)
+     sta   : current speed field 3 (8.0 GT/s), width field 16 (x16)
+     gen   : cap=Gen3, cur=Gen3, gpu=Gen1, speedChangesDisabled=false
+   -> cur=Gen3 x16, max=Gen3 x16, cap=Gen3, speedChangesDisabled=false
+   (same values read both before and after the CUDA transfers, and again after a reboot)
+
+3) nvidia-smi -q (for contrast - misleading on this board/driver)
+     PCIe Generation
+         Max            : 3
+         Current        : 1
+         Device Current : 1
+         Device Max     : 1
+         Host Max       : 3
+     Link Width
+         Max            : 16x
+         Current        : 16x
+   The "Current / Device Current / Device Max" fields read 1 here even though RM's own
+   link-status query reports speed 3 and the measured bandwidth is Gen3-level.
+
+4) CUDA driver API pinned host<->device copies (scripts/pcie_bw_test.py, 256 MiB)
+   quick run (10 reps):
+     H2D: 97.07 Gbit/s (12.13 GB/s)  in 0.221 s
+     D2H: 100.24 Gbit/s (12.53 GB/s) in 0.214 s
+   sustained run (50 reps, with 256 MiB pattern round-trip):
+     integrity: round-trip 256 MiB pattern PASS
+     H2D: 12.03 GB/s (96.3 Gbit/s) over 50x256 MiB, 1.12 s
+     D2H: 12.61 GB/s (100.9 Gbit/s) over 50x256 MiB, 1.06 s
+   For comparison: PCIe 2.0 x16 practical ceiling is ~6.4 GB/s (5 GT/s, 8b/10b);
+   PCIe 3.0 x16 practical throughput is ~12-13 GB/s (8 GT/s, 128b/130b).
+
+5) Stability / display state checked in the same boot
+     Get-PnpDevice -Class Display: NVIDIA CMP 30HX = OK (no Code 43)
+     nvidia-smi: Display Attached: Yes, Display Active: Enabled
+     System event log: no WHEA / PCIe / nvlddmkm errors around the transfers
+
+Conclusion
+  After the display-unlock EFI hands off without FLR and nvlddmkm initialises in
+  CPU-RM mode with RMPcieLinkSpeed=5, the RTX/CMP TU116 link trains to PCIe 3.0
+  x16 (8.0 GT/s).  No extra EFI Gen3 policy/TLS payload writes are required: the
+  fuse-shadow stage already clears the three Gen3 disable shadows
+  (OPT_DISABLE_GEN3_SPEED 0x21250, OPT_PCIE_BOOT_GEN23_DISABLE 0x2157c,
+  OPT_PCIE_BOOT_GEN3_DISABLE 0x21580 -> g3=0 g23=0 bg3=0).  EFI-stage LCAP=0x453d02
+  and nvidia-smi's "Current: 1" describe the pre-driver/idle state only.

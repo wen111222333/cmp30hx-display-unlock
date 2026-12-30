@@ -27,8 +27,14 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 | 核显 | 继续带 `H24F8` 1920×1080@120 Hz 副屏 |
 | DVI（J5/TMDS） | VBIOS 表已包含 TMDS/连接器配置，**未接显示器实测** |
 | 启动 | 重启自动生效（SYSTEM 任务重挂 `BootNext`），已连续多轮重启验证 |
+| PCIe 链路（驱动加载后） | **Gen3 x16（8.0 GT/s）**：RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1 GB/s** / D2H **12.5 GB/s**，256 MiB 往返校验 PASS |
 
-验证摘录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt)。
+> 注：EFI 结束时的 `LCAP=00453d02`、`gpu_tls=false` 是驱动加载前的状态；`nvidia-smi -q`
+> 在本卡/本驱动上会显示 `PCIe Generation Current: 1 / Device Max: 1`（误导性，见证据文件）。
+> 驱动以 `RMPcieLinkSpeed=5` 加载后自己把链路训练到 Gen3 x16，不需要额外的 Gen3 payload 写。
+
+验证摘录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt)、
+[`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
 
 ## 仓库结构
 
@@ -48,9 +54,11 @@ scripts/
   display_autostart.ps1            SYSTEM 开机任务包装脚本
   display_bootnext_arm.py          重挂一次性 BootNext
   uefi_boot_helper.py              NVRAM BootNext/BootOrder 助手
+  pcie_bw_test.py                  CUDA 锁页内存带宽/校验脚本（判断实际 PCIe 代际）
 docs/
   FINDINGS.md                      根因与实验结论（WPR 落点、payload、ROM 校验和等）
   evidence/final-verify.txt        最终验证输出
+  evidence/pcie-gen3-verify.txt    PCIe Gen3 x16 链路验证（RM + CUDA 带宽）
 licenses/                          第三方许可证
 ```
 
@@ -136,3 +144,7 @@ window (`IMAGE_BYTES` 2 MiB instead of the 29 MiB GSP image size). A software
 30HX block checksums), and a SYSTEM startup task re-arms the one-shot BootNext
 each boot. Verified: 30HX DP drives a P2710R-PRO at 2560x1440@120 Hz as
 primary; `Display Active: Enabled`. DVI tables are patched but untested.
+After the Windows driver loads with `RMPcieLinkSpeed=5`, the link trains to
+PCIe 3.0 x16: RM `BUS_GET_INFO_V2` reports `cur=Gen3 x16 / max=Gen3 x16`, and
+CUDA pinned-memory copies measure 12.1 GB/s H2D / 12.5 GB/s D2H with a 256 MiB
+round-trip pattern PASS (see `docs/evidence/pcie-gen3-verify.txt`).
