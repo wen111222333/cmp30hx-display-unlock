@@ -23,10 +23,13 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 
 ### One-click (build + install)
 
-Requires admin rights, Git, Python 3 and network access. The script
-self-elevates, downloads `nv-uefi-unlocker v2.3.0-rc5` and installs the Rust
-`stable-x86_64-pc-windows-gnu` toolchain (with target `x86_64-unknown-uefi`)
-if missing, then builds and installs everything:
+Requires admin rights and network access. The script self-elevates and
+installs anything missing automatically: Git (PortableGit from the
+git-for-windows GitHub release) and Python 3 (python.org 3.12.10 embeddable
+package) go to `C:\ProgramData\cmp-display` (`PortableGit\`, `python\`), the
+Rust `stable-x86_64-pc-windows-gnu` toolchain (with target
+`x86_64-unknown-uefi`) is installed via rustup, `nv-uefi-unlocker v2.3.0-rc5`
+is downloaded, then everything is built and installed:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1 `

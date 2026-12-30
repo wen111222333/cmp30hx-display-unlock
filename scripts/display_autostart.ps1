@@ -66,6 +66,16 @@ try {
 if (-not $guardOk) { exit 0 }
 
 $py = $null
+$pf = Join-Path $here 'python-path.txt'
+if (Test-Path -LiteralPath $pf) {
+    $saved = ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim()
+    if ($saved -and (Test-Path -LiteralPath $saved)) { $py = $saved }
+}
+if (-not $py) {
+    foreach ($c in @((Join-Path $here 'python\python.exe'), 'C:\ProgramData\cmp-display\python\python.exe')) {
+        if (Test-Path -LiteralPath $c) { $py = $c; break }
+    }
+}
 $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +
          @(Get-ChildItem 'C:\Users\*\AppData\Local\Programs\Python\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
          @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })

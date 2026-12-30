@@ -20,6 +20,12 @@ $here = $PSScriptRoot
 if (-not $OutFile) { $OutFile = Join-Path $here 'verify-last.txt' }
 
 function Find-Python {
+    $pf = 'C:\ProgramData\cmp-display\python-path.txt'
+    if (Test-Path -LiteralPath $pf) {
+        $saved = ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim()
+        if ($saved -and (Test-Path -LiteralPath $saved)) { return $saved }
+    }
+    foreach ($c in @('C:\ProgramData\cmp-display\python\python.exe')) { if (Test-Path -LiteralPath $c) { return $c } }
     $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Users\*\AppData\Local\Programs\Python\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })

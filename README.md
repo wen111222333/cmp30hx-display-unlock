@@ -81,7 +81,9 @@ licenses/                          第三方许可证
 
 ### 方式 0：双击即用（小白推荐）
 
-前提：已装 Git、Python 3（勾选 Add to PATH）、联网、NVIDIA 驱动，显卡是 ASUS CMP 30HX `90.16.58.00.21`。
+前提：联网、NVIDIA 驱动，显卡是 ASUS CMP 30HX `90.16.58.00.21`。
+**不用预装 Git / Python 3**：缺失时脚本会自动下载 PortableGit 和 Python 3.12.10 嵌入式包到
+`C:\ProgramData\cmp-display`（Rust 工具链同样自动安装）。
 先用 GPU-Z 点 “Save BIOS” 保存一份原厂 VBIOS（`*.rom`）。
 
 **推荐：双击仓库根目录的 `CMP30HX-Setup.exe`**（图形界面，SmartScreen 提示时点“更多信息 → 仍要运行”）
@@ -99,8 +101,9 @@ licenses/                          第三方许可证
 
 ### 方式 A：命令行一键构建 + 安装
 
-前提：Windows 管理员权限、已装 Git 与 Python 3、能联网；有 NVIDIA 驱动（提供 GSP 固件源）和一张 30HX。
-Rust 工具链（`stable-x86_64-pc-windows-gnu` + `x86_64-unknown-uefi`）缺失时会自动安装。
+前提：Windows 管理员权限、能联网；有 NVIDIA 驱动（提供 GSP 固件源）和一张 30HX。
+**Git（PortableGit）、Python 3（3.12.10 嵌入式包）、Rust 工具链（`stable-x86_64-pc-windows-gnu` +
+`x86_64-unknown-uefi`）缺失时都会自动下载安装**到 `C:\ProgramData\cmp-display` / 用户目录，无需预装。
 
 ```powershell
 # 备份你自己的 CMP 30HX 原厂 VBIOS（90.16.58.00.21 完整 dump 或 327,168 B Option ROM）

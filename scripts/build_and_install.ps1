@@ -5,8 +5,14 @@ One-click build + install for the CMP 30HX (TU116) NOFLR display unlock.
 .DESCRIPTION
 Run from an elevated PowerShell (the script re-launches itself elevated if
 needed). It performs everything from a stock CMP 30HX VBIOS dump to an
-installed, verified unlock:
+installed, verified unlock.  Missing tools are installed automatically:
+Git (PortableGit from the git-for-windows GitHub release) and Python 3
+(python.org 3.12.10 embeddable package) are downloaded to ToolsDir
+(default C:\ProgramData\cmp-display), and the Rust GNU UEFI toolchain is
+installed via rustup when missing.  Network access is required.
 
+  0. Ensure Git + Python 3 (auto-download PortableGit / Python 3.12.10
+     embeddable into ToolsDir if not found; skipped when already present).
   1. Validate the stock VBIOS and build the software override ROM
      (vbios/build_30hx_display_vbios.py; pinned sha256 585ecb87...).
   2. Extract the TU116 FWSEC from that ROM (efi/extract_fwsec.py; pinned
@@ -54,6 +60,9 @@ param(
     [string]$UpstreamRef = 'dcdf63d9bce3000fe796f1b6d14155a44da5049d',
     [string]$NvUnlockerTag = 'v2.3.0-rc5',
     [string]$BooterBtl1 = '',
+    [string]$ToolsDir = 'C:\ProgramData\cmp-display',
+    [switch]$EnsureToolsOnly,
+    [switch]$ForceAutoTools,
     [switch]$SkipInstall,
     [switch]$SkipVerify,
     [switch]$ForceRebuild
@@ -97,21 +106,86 @@ function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -Fo
 function Ok([string]$m) { Write-Host ('[+] ' + $m) -ForegroundColor Green }
 function Die([string]$m) { throw $m }
 
+function Test-Python3([string]$c) {
+    if (-not $c -or -not (Test-Path -LiteralPath $c)) { return $false }
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & $c -c 'import sys; sys.exit(0 if sys.version_info[0]==3 else 1)' 2>$null | Out-Null
+    $ok = ($LASTEXITCODE -eq 0); $ErrorActionPreference = $prev
+    return $ok
+}
+
 function Find-Python {
+    if ($script:ToolsDir) {
+        foreach ($c in @((Join-Path $script:ToolsDir 'python\python.exe'), 'C:\ProgramData\cmp-display\python\python.exe')) {
+            if (Test-Python3 $c) { return $c }
+        }
+        $pf = Join-Path $script:ToolsDir 'python-path.txt'
+        if (Test-Path -LiteralPath $pf) {
+            $saved = (Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($saved -and (Test-Python3 $saved.Trim())) { return $saved.Trim() }
+        }
+    }
     $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Users\*\AppData\Local\Programs\Python\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
-    foreach ($c in $cands) {
-        if ($c -and (Test-Path -LiteralPath $c)) {
-            $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            & $c -c 'import sys; sys.exit(0 if sys.version_info[0]==3 else 1)' 2>$null | Out-Null
-            $ok = ($LASTEXITCODE -eq 0); $ErrorActionPreference = $prev
-            if ($ok) { return $c }
-        }
-    }
+    foreach ($c in $cands) { if (Test-Python3 $c) { return $c } }
     $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
-    if ($cmd -and $cmd.Source -notmatch 'WindowsApps') { return $cmd.Source }
+    if ($cmd -and $cmd.Source -notmatch 'WindowsApps' -and (Test-Python3 $cmd.Source)) { return $cmd.Source }
     return $null
+}
+
+function Find-Git {
+    $cands = @()
+    $cmd = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $cands += $cmd.Source }
+    $cands += (Join-Path $script:ToolsDir 'PortableGit\cmd\git.exe')
+    $cands += 'C:\ProgramData\cmp-display\PortableGit\cmd\git.exe'
+    $cands += (Join-Path ${env:ProgramFiles} 'Git\cmd\git.exe')
+    if (${env:ProgramFiles(x86)}) { $cands += (Join-Path ${env:ProgramFiles(x86)} 'Git\cmd\git.exe') }
+    $cands += (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe')
+    foreach ($c in $cands) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    }
+    return $null
+}
+
+function Install-PortableGit([string]$base) {
+    $dest = Join-Path $base 'PortableGit'
+    $gitExe = Join-Path $dest 'cmd\git.exe'
+    if (Test-Path -LiteralPath $gitExe) { return $gitExe }
+    Write-Host '    Git not found; downloading PortableGit (Git for Windows, 64-bit)...'
+    New-Item -ItemType Directory -Force -Path $base | Out-Null
+    $api = Invoke-RestMethod -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers @{ 'User-Agent' = 'cmp30hx-setup' } -TimeoutSec 60
+    $asset = $api.assets | Where-Object { $_.name -match '^PortableGit-.*-64-bit\.7z\.exe$' } | Select-Object -First 1
+    if (-not $asset) { Die 'could not find PortableGit asset in the git-for-windows release' }
+    $exe = Join-Path $base 'PortableGit.7z.exe'
+    Get-File $asset.browser_download_url $exe
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    Write-Host ("    extracting {0} ..." -f $asset.name)
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $p = Start-Process -FilePath $exe -ArgumentList @("-o$dest", '-y') -Wait -PassThru -WindowStyle Hidden
+    $ErrorActionPreference = $prev
+    if (-not (Test-Path -LiteralPath $gitExe)) { Die ("PortableGit extraction failed (exit {0})" -f $p.ExitCode) }
+    Ok ("PortableGit auto-installed: {0}" -f $gitExe)
+    return $gitExe
+}
+
+function Install-EmbeddedPython([string]$base) {
+    $dest = Join-Path $base 'python'
+    $pyExe = Join-Path $dest 'python.exe'
+    if (Test-Path -LiteralPath $pyExe) { return $pyExe }
+    $ver = '3.12.10'
+    $url = "https://www.python.org/ftp/python/$ver/python-$ver-embed-amd64.zip"
+    Write-Host ("    Python 3 not found; downloading Python {0} embeddable package..." -f $ver)
+    New-Item -ItemType Directory -Force -Path $base | Out-Null
+    $zip = Join-Path $base ("python-{0}-embed-amd64.zip" -f $ver)
+    Get-File $url $zip
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+    if (-not (Test-Path -LiteralPath $pyExe)) { Die 'Python embeddable extraction failed' }
+    Ok ("Python 3 auto-installed: {0}" -f $pyExe)
+    return $pyExe
 }
 
 function Invoke-Stream([scriptblock]$block, [string]$what) {
@@ -163,26 +237,42 @@ foreach ($f in @($patchPath, (Join-Path $here 'install_display.ps1'), (Join-Path
     if (-not (Test-Path -LiteralPath $f)) { Die "required repo file not found: $f (run this script from the repo's scripts folder)" }
 }
 
-if (-not $StockVbios) {
-    try {
-        Add-Type -AssemblyName System.Windows.Forms
-        $dlg = New-Object System.Windows.Forms.OpenFileDialog
-        $dlg.Title = 'Select your stock CMP 30HX VBIOS dump (90.16.58.00.21)'
-        $dlg.Filter = 'VBIOS dump (*.rom;*.bin)|*.rom;*.bin|All files (*.*)|*.*'
-        if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { Die 'no stock VBIOS selected' }
-        $StockVbios = $dlg.FileName
-    } catch {
-        if ($_.Exception.Message -match 'no stock VBIOS selected') { throw }
-        Die 'StockVbios not given and no file dialog available; pass -StockVbios <path>'
+if (-not $EnsureToolsOnly) {
+    if (-not $StockVbios) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            $dlg = New-Object System.Windows.Forms.OpenFileDialog
+            $dlg.Title = 'Select your stock CMP 30HX VBIOS dump (90.16.58.00.21)'
+            $dlg.Filter = 'VBIOS dump (*.rom;*.bin)|*.rom;*.bin|All files (*.*)|*.*'
+            if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { Die 'no stock VBIOS selected' }
+            $StockVbios = $dlg.FileName
+        } catch {
+            if ($_.Exception.Message -match 'no stock VBIOS selected') { throw }
+            Die 'StockVbios not given and no file dialog available; pass -StockVbios <path>'
+        }
     }
+    $StockVbios = [IO.Path]::GetFullPath($StockVbios)
+    if (-not (Test-Path -LiteralPath $StockVbios)) { Die "stock VBIOS not found: $StockVbios" }
 }
-$StockVbios = [IO.Path]::GetFullPath($StockVbios)
-if (-not (Test-Path -LiteralPath $StockVbios)) { Die "stock VBIOS not found: $StockVbios" }
 
-$py = Find-Python
-if (-not $py) { Die 'python.exe (Python 3) not found. Install Python 3 (python.org) and rerun.' }
-$git = (Get-Command git.exe -ErrorAction SilentlyContinue).Source
-if (-not $git) { Die 'git.exe not found. Install Git for Windows and rerun.' }
+$script:ToolsDir = $ToolsDir
+Step '0/6 tools (Git, Python 3 - auto-installed if missing)'
+if ($ForceAutoTools) { $git = $null; $py = $null } else { $git = Find-Git; $py = Find-Python }
+if (-not $git) { $git = Install-PortableGit $ToolsDir }
+if (-not $py) { $py = Install-EmbeddedPython $ToolsDir }
+# Remember the Python path for the SYSTEM startup task (display_bootnext_arm.py)
+try {
+    New-Item -ItemType Directory -Force -Path $ToolsDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $ToolsDir 'python-path.txt') -Value $py -Encoding ASCII
+} catch { }
+$gitDir = Split-Path -Parent $git
+$pyDir = Split-Path -Parent $py
+$env:Path = "$gitDir;$pyDir;$env:Path"
+if ($EnsureToolsOnly) {
+    Write-Host ("python : {0}" -f $py)
+    Write-Host ("git    : {0}" -f $git)
+    exit 0
+}
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 $env:Path = "$cargoBin;$env:Path"
 if (Test-Path -LiteralPath $cargoBin) { $env:Path = "$cargoBin;$env:Path" }

@@ -22,10 +22,14 @@ first argument) to skip the auto-search.
 
 ## Requirements (same as the script)
 
-Windows 10/11 with .NET Framework 4.x (built in), Git for Windows, Python 3
-(Add to PATH), internet access (Rust toolchain / nv-uefi-unlocker / crates are
-downloaded on first run), NVIDIA driver installed, and a CMP 30HX
-(`10de:2189`, stock VBIOS `90.16.58.00.21`) with its own VBIOS dump.
+Windows 10/11 with .NET Framework 4.x (built in), internet access, NVIDIA
+driver installed, and a CMP 30HX (`10de:2189`, stock VBIOS `90.16.58.00.21`)
+with its own VBIOS dump.  **Git and Python 3 do not need to be preinstalled**:
+if missing, `build_and_install.ps1` downloads PortableGit (git-for-windows
+GitHub release) and the Python 3.12.10 embeddable package into
+`C:\ProgramData\cmp-display` (`PortableGit\`, `python\`); the Rust GNU UEFI
+toolchain is installed via rustup when missing; `nv-uefi-unlocker` and crates
+are downloaded on first run.
 
 ## Build
 

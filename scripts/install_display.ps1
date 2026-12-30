@@ -39,6 +39,10 @@ $EfiSha = '15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8'
 $VbiosSha = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 
 function Find-Python {
+    $auto = @((Join-Path $InstallDir 'python\python.exe'))
+    $pf = Join-Path $InstallDir 'python-path.txt'
+    if (Test-Path -LiteralPath $pf) { $auto += ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim() }
+    foreach ($c in $auto) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
     $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Users\*\AppData\Local\Programs\Python\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
              @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
@@ -50,6 +54,8 @@ function Find-Python {
 
 $py = Find-Python
 if (-not $py) { throw 'python.exe not found' }
+# Remember the Python path for the SYSTEM startup task (display_bootnext_arm.py)
+try { Set-Content -LiteralPath (Join-Path $InstallDir 'python-path.txt') -Value $py -Encoding ASCII } catch { }
 
 if (-not (Test-Path -LiteralPath $EfiPath)) { throw "EFI not found: $EfiPath" }
 if (-not (Test-Path -LiteralPath $StockVbios)) { throw "stock VBIOS not found: $StockVbios" }
