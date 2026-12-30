@@ -1,7 +1,8 @@
 @echo off
 rem CMP 30HX display unlock - double-click one-click installer.
-rem Picks your stock VBIOS (file dialog), builds the EFI + override ROM,
-rem installs the boot tasks, and asks whether to reboot now.
+rem Auto-finds your stock VBIOS (or captures it from the card after one
+rem reboot), builds the EFI + override ROM, installs the boot tasks, and asks
+rem whether to reboot now.
 setlocal
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\oneclick_install.ps1" %*
 set "RC=%ERRORLEVEL%"

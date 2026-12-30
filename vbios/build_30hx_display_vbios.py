@@ -2,7 +2,8 @@
 """Build the software-only display VBIOS override for ASUS CMP 30HX (TU116).
 
 Input : your own stock ASUS CMP 30HX VBIOS dump (VBIOS 90.16.58.00.21,
-        1,047,040-byte full dump or its 327,168-byte Option ROM copy).
+        1,047,040-byte full dump, its 327,168-byte Option ROM copy, or the
+        1 MiB raw flash-window dump written by CMP30HX VBIOSDUMP.EFI).
 Output: 327,168-byte Option ROM override for the Windows driver `vbios`
         registry value.  Nothing here is written to SPI flash.
 
@@ -75,8 +76,12 @@ def load_stock_rom(path: Path) -> bytes:
             raise SystemExit("the two Option ROM copies in the dump differ")
     elif len(data) == ROM_LEN:
         rom = data
+    elif len(data) > ROM_LEN and hashlib.sha256(data[:ROM_LEN]).hexdigest() == STOCK_ROM_SHA:
+        # Raw dump straight from the GPU flash window (CMP30HX VBIOSDUMP.EFI
+        # writes 1 MiB starting with the 0x55AA Option ROM at offset 0).
+        rom = data[:ROM_LEN]
     else:
-        raise SystemExit(f"expected {FULL_DUMP_LEN} or {ROM_LEN} bytes, got {len(data)}")
+        raise SystemExit(f"expected {FULL_DUMP_LEN}, {ROM_LEN} or a raw flash-window dump >= {ROM_LEN} bytes, got {len(data)}")
     if hashlib.sha256(rom).hexdigest() != STOCK_ROM_SHA:
         raise SystemExit("stock Option ROM SHA-256 is not the pinned ASUS CMP 30HX 90.16.58.00.21 ROM")
     return rom

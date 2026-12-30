@@ -5,12 +5,17 @@ Double-click one-click installer for the CMP 30HX (TU116) display unlock.
 .DESCRIPTION
 Launched by ..\OneClick-Install.cmd (or run directly).  It:
   1. asks for administrator rights (UAC),
-  2. asks for your own stock CMP 30HX VBIOS dump (GPU-Z "Save BIOS" .rom,
-     or a file dropped onto the .cmd / passed as -StockVbios),
-  3. runs scripts\build_and_install.ps1 (builds the EFI from source and
-     installs everything: override ROM, registry profile, ESP EFI, SYSTEM
-     tasks CMP30HX-DisplayBootNext + CMP30HX-Gen3Speed, one-shot BootNext),
-  4. offers to reboot now.
+  2. finds your own stock CMP 30HX VBIOS dump automatically (a file dropped
+     onto the .cmd / passed as -StockVbios, *30hx*.rom / *90.16.58*.rom in the
+     repo, Desktop, Documents or Downloads, or a previously captured
+     C:\ProgramData\cmp-display\vbios.rom),
+  3. runs scripts\build_and_install.ps1: if no dump exists yet, the script
+     installs VBIOSDUMP.EFI, arms a one-shot BootNext, exits 42, and this
+     script offers to reboot; after that reboot run it again and it imports
+     the captured VBIOS and continues (builds the EFI from source, installs
+     override ROM, registry profile, ESP EFI, SYSTEM tasks
+     CMP30HX-DisplayBootNext + CMP30HX-Gen3Speed, one-shot BootNext),
+  4. offers to reboot now once the install is complete.
 
 Nothing is flashed to SPI and no fuse is programmed.
 
@@ -64,31 +69,53 @@ if (-not (Test-Path -LiteralPath $builder)) {
     exit 1
 }
 
-# ---------- pick the stock VBIOS ----------
-if (-not $StockVbios) {
-    $initial = [Environment]::GetFolderPath('UserProfile')
-    foreach ($cand in @((Join-Path $initial 'Downloads'), (Join-Path $initial 'Desktop'), $initial)) {
-        if (Test-Path -LiteralPath $cand) { $initial = $cand; break }
+# ---------- pick the stock VBIOS (file on disk, saved dump, or auto-dump) ----------
+function Find-StockVbios {
+    $dirs = @($repoRoot, (Split-Path -Parent $repoRoot),
+              [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'),
+              (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads'))
+    $cands = @()
+    foreach ($d in $dirs) {
+        if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }
+        foreach ($pat in '*30hx*.rom', '*30hx*.bin', '*90.16.58*.rom') {
+            try {
+                foreach ($f in @(Get-ChildItem -LiteralPath $d -Recurse -Depth 3 -Filter $pat -File -ErrorAction SilentlyContinue)) {
+                    $n = $f.Name.ToLowerInvariant()
+                    if ($n -match 'override|final|var|mod|backup|cmpunlocker|gen2|patched') { continue }
+                    if ($cands -notcontains $f.FullName) { $cands += $f.FullName }
+                }
+            } catch { }
+            if ($cands.Count -gt 0) { break }
+        }
+        if ($cands.Count -gt 0) { break }
     }
-    Add-Type -AssemblyName System.Windows.Forms
-    $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = 'Select your stock CMP 30HX VBIOS dump (GPU-Z "Save BIOS" .rom, 90.16.58.00.21)'
-    $dlg.Filter = 'VBIOS dump (*.rom;*.bin)|*.rom;*.bin|All files (*.*)|*.*'
-    $dlg.InitialDirectory = $initial
-    if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
-        Write-Host 'No VBIOS file selected - cancelled.'
-        Start-Sleep -Seconds 2
+    if ($cands.Count -eq 1) { return $cands[0] }
+    if ($cands.Count -gt 1) {
+        foreach ($c in $cands) { if ((Split-Path -Leaf $c).ToLowerInvariant() -match 'stock') { return $c } }
+        return $null
+    }
+    $saved = 'C:\ProgramData\cmp-display\vbios.rom'
+    if (Test-Path -LiteralPath $saved) { return $saved }
+    return $null
+}
+
+$autoDump = $false
+if (-not $StockVbios) {
+    $StockVbios = Find-StockVbios
+    if ($StockVbios) { Write-Host ("Auto-found stock VBIOS: {0}" -f $StockVbios) }
+    else { $autoDump = $true }
+}
+if ($autoDump) {
+    Write-Host 'No stock VBIOS file found - will capture it from the card (one reboot).'
+} else {
+    if (-not (Test-Path -LiteralPath $StockVbios)) {
+        Write-Host "VBIOS file not found: $StockVbios"
+        Read-Host 'Press Enter to close'
         exit 1
     }
-    $StockVbios = $dlg.FileName
+    $StockVbios = [IO.Path]::GetFullPath($StockVbios)
+    Write-Host ("Using stock VBIOS: {0}" -f $StockVbios)
 }
-if (-not (Test-Path -LiteralPath $StockVbios)) {
-    Write-Host "VBIOS file not found: $StockVbios"
-    Read-Host 'Press Enter to close'
-    exit 1
-}
-$StockVbios = [IO.Path]::GetFullPath($StockVbios)
-Write-Host ("Using stock VBIOS: {0}" -f $StockVbios)
 Write-Host ''
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -96,7 +123,9 @@ $prevEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 $t0 = Get-Date
 try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -StockVbios $StockVbios 2>&1 |
+    $builderArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder)
+    if ($autoDump) { $builderArgs += '-AutoDump' } else { $builderArgs += @('-StockVbios', $StockVbios) }
+    & powershell.exe @builderArgs 2>&1 |
         ForEach-Object { Write-Host $_ } |
         Tee-Object -FilePath $logFile
     $code = $LASTEXITCODE
@@ -106,6 +135,28 @@ try {
 $elapsed = [Math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
 
 Write-Host ''
+if ($code -eq 42) {
+    Write-Host '==============================================================' -ForegroundColor Yellow
+    Write-Host ("  VBIOS AUTO-DUMP SCHEDULED ({0}s)" -f $elapsed) -ForegroundColor Yellow
+    Write-Host '==============================================================' -ForegroundColor Yellow
+    Write-Host ("  Log: {0}" -f $logFile)
+    Write-Host ''
+    Write-Host '  * Reboot now: VBIOSDUMP.EFI runs once before Windows, reads the VBIOS'
+    Write-Host '    from the card, writes \EFI\30HX\VBIOS_RAW.ROM, then Windows starts.'
+    Write-Host '  * After the reboot run OneClick-Install.cmd again; it picks up the dump'
+    Write-Host '    automatically and finishes the install.'
+    Write-Host ''
+    if ($NoRebootPrompt) { exit 0 }
+    $ans = Read-Host 'Reboot now to capture the VBIOS? [Y/n]'
+    if ($ans -eq '' -or $ans -match '^(?i)y') {
+        Write-Host 'Rebooting in 5 seconds...'
+        & shutdown.exe /r /t 5 /c "CMP 30HX VBIOS auto-dump"
+    } else {
+        Write-Host 'Not rebooting. Reboot manually, then run OneClick-Install.cmd again.'
+        Read-Host 'Press Enter to close'
+    }
+    exit 0
+}
 if ($code -ne 0) {
     Write-Host '==============================================================' -ForegroundColor Red
     Write-Host ("  INSTALL FAILED (exit {0}, {1}s)" -f $code, $elapsed) -ForegroundColor Red

@@ -54,12 +54,14 @@ efi/                     EFI 源码补丁与构建脚本
   make_payload.py                  生成 5 写 TU116 V67 payload（sha 46d7e34c…）
   extract_booter_from_btl1.py      从 nv-uefi-unlocker 包提取 TU116 Booter
   extract_fwsec.py                 从自己的 VBIOS 提取 FWSEC
+  vbiosdump/                       VBIOSDUMP.EFI 源码：开机前经 GPU BAR0 PROM 窗口自动抓 VBIOS（uefi-rs）
   README.md                        构建步骤
 vbios/
   build_30hx_display_vbios.py      从自己的原厂 VBIOS 生成显示覆盖 ROM
   README.md                        补丁内容 / 校验和 / 已知限制
 scripts/
-  oneclick_install.ps1             双击一键安装的 PowerShell 包装（提权 + 选 VBIOS + 构建安装 + 重启询问）
+  oneclick_install.ps1             双击一键安装的 PowerShell 包装（提权 + 自动找/抓 VBIOS + 构建安装 + 重启询问）
+  build_and_install.ps1            自动装工具并构建 EFI；无 VBIOS 时自动安排一次性抓取（-AutoDump）
   install_display.ps1              一键安装（ESP EFI + ROM + 注册表 + 计划任务 + BootNext）
   uninstall_display.ps1            回滚
   display_autostart.ps1            SYSTEM 开机任务包装脚本
@@ -82,22 +84,29 @@ licenses/                          第三方许可证
 ### 方式 0：双击即用（小白推荐）
 
 前提：联网、NVIDIA 驱动，显卡是 ASUS CMP 30HX `90.16.58.00.21`。
-**不用预装 Git / Python 3**：缺失时脚本会自动下载 PortableGit 和 Python 3.12.10 嵌入式包到
-`C:\ProgramData\cmp-display`（Rust 工具链同样自动安装）。
-先用 GPU-Z 点 “Save BIOS” 保存一份原厂 VBIOS（`*.rom`）。
+**不用预装 Git / Python 3 / Rust，也不用 GPU-Z**：缺失的工具会从网络自动下载；
+找不到原厂 VBIOS 文件时，安装器会自动从显卡抓取（见下面步骤 3）。
 
 **推荐：双击仓库根目录的 `CMP30HX-Setup.exe`**（图形界面，SmartScreen 提示时点“更多信息 → 仍要运行”）
 1. UAC 点“是”
-2. 程序会自动在 exe 同目录/上级目录/桌面/文档/下载里找 `*30hx*.rom` / `*90.16.58*.rom`（找到就直接用，不用选）；找不到或找到多个才弹文件框
-3. 窗口里实时显示构建/安装日志，约 1 分钟（首次会下载 Rust 工具链/输入，可能几分钟）
-4. 完成后变绿显示 **安装完成**，点 **立即重启** 即可；失败会显示原因和“打开日志文件”
-5. 重启后自检：
+2. 程序会自动在 exe 同目录/上级目录/桌面/文档/下载里找 `*30hx*.rom` / `*90.16.58*.rom`，
+   以及之前自动抓取保存的 `C:\ProgramData\cmp-display\vbios.rom`（找到就直接用，不用选）
+3. 没找到任何 VBIOS 文件时**不会弹文件框**：窗口提示“已安排重启自动抓取 VBIOS”并退出（代码 42）。
+   点 **立即重启**：开机前会先运行一次 `VBIOSDUMP.EFI`（一次性 `BootNext`，不改启动顺序、不刷写），
+   通过 GPU 的 BAR0 PROM 窗口只读抓出 VBIOS 到 ESP；进入 Windows 登录后，
+   一次性登录任务会自动重新打开本安装器继续安装（如果没自动弹出，再双击一次即可，
+   它会自动导入抓到 VBIOS 到 `C:\ProgramData\cmp-display\vbios.rom`）
+4. 窗口里实时显示构建/安装日志，约 1 分钟（首次会下载 Rust 工具链/输入，可能几分钟）
+5. 完成后变绿显示 **安装完成**，点 **立即重启** 即可；失败会显示原因和“打开日志文件”
+6. 重启后自检：
    `powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1`
    （看到 `VERIFICATION: PASS` 即成功）
 
-也可以把 `.rom` 直接拖到 `CMP30HX-Setup.exe` 图标上跳过自动查找。GUI 日志：`C:\ProgramData\cmp-display\work\setup-gui-*.log`。
+也可以把 GPU-Z 导出的 `.rom` 直接拖到 `CMP30HX-Setup.exe` 图标上跳过自动查找/自动抓取。
+GUI 日志：`C:\ProgramData\cmp-display\work\setup-gui-*.log`。
 
-备选：双击 **`OneClick-Install.cmd`**（控制台版，同样自动提权/选文件/构建安装并询问是否重启；日志 `oneclick-*.log`）。
+备选：双击 **`OneClick-Install.cmd`**（控制台版，同样自动找/抓 VBIOS、提权、构建安装并询问是否重启；日志 `oneclick-*.log`）。
+控制台版没有自动续装任务：抓取重启后需要再运行一次 `OneClick-Install.cmd`。
 
 ### 方式 A：命令行一键构建 + 安装
 
@@ -106,9 +115,12 @@ licenses/                          第三方许可证
 `x86_64-unknown-uefi`）缺失时都会自动下载安装**到 `C:\ProgramData\cmp-display` / 用户目录，无需预装。
 
 ```powershell
-# 备份你自己的 CMP 30HX 原厂 VBIOS（90.16.58.00.21 完整 dump 或 327,168 B Option ROM）
+# 方式 1：用现成的原厂 VBIOS（90.16.58.00.21 完整 dump / 327,168 B Option ROM / 1 MiB 原始抓取 dump 都行）
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 `
     -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
+
+# 方式 2：没有 VBIOS 文件，自动从显卡抓取（首次运行装好 VBIOSDUMP.EFI 后退出 42；重启后再运行一次本命令即可）
+powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -AutoDump
 ```
 
 脚本自动完成：校验 VBIOS 并生成 override ROM → 提取 TU116 FWSEC → 下载
@@ -121,8 +133,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 `
 
 ### 方式 B：手动构建 + 安装
 
-1. 备份你自己的 CMP 30HX 原厂 VBIOS（`90.16.58.00.21` 完整 1,047,040 B dump，
-   或其中 327,168 B Option ROM 副本）。
+1. 备份你自己的 CMP 30HX 原厂 VBIOS（`90.16.58.00.21` 完整 1,047,040 B dump、
+   其中 327,168 B Option ROM 副本，或 `VBIOSDUMP.EFI` 抓出的 1 MiB 原始 dump）。
 2. 按 [`efi/README.md`](efi/README.md) 打补丁并构建
    `cmp40-unlock-full.efi`（需要自备 TU116 Booter / FWSEC / payload，仓库不含
    NVIDIA 固件二进制）。
@@ -180,6 +192,17 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
    的 RM escape 发 `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED(3)`，把链路从 Gen1
    训练到 Gen3 x16（`status=0x0`）；失败时在 `--wait` 秒内每秒重试，并写入
    `C:\ProgramData\cmp-display\gen3-set.log`。
+7. **VBIOS 自动抓取**（没有现成 VBIOS 文件时）：这块 CMP 30HX（3D controller）的
+   PCI ROM BAR 被硬件屏蔽（配置空间 `0x30` 写全 1 读回 `0`），固件也不填
+   `EFI_PCI_IO_PROTOCOL.RomImage/RomSize`。`efi/vbiosdump`（`VBIOSDUMP.EFI`）改走
+   NVIDIA 驱动同款的 GPU 内部闪存窗口：在 UEFI 里打开 GPU 的 memory decode，
+   从 BAR0 + `0x300000`（`NV_PROM_DATA(i)`，偏移取自 open-gpu-kernel-modules
+   `kern_vbios_tu102.c`）只读 1 MiB 原始 VBIOS（开头即 `55 AA …`，前 `0x4FE00`
+   字节 sha256 为 `107fab88…`），写到 `\EFI\30HX\VBIOS_RAW.ROM` 后恢复配置空间。
+   安装器通过一次性 `BootNext` 在下次开机前运行它（`BootOrder` 不变、不刷写），
+   进 Windows 后把 dump 导入 `C:\ProgramData\cmp-display\vbios.rom` 再走正常构建；
+   GUI 版会注册一次性登录任务（`CMP30HX-DumpResume`，`--resume`）自动续装。
+   `build_30hx_display_vbios.py` 现在也接受这种 1 MiB 原始 dump（截取前 `0x4FE00`）。
 
 详细根因、实验过程与排错见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
@@ -248,3 +271,13 @@ GB/s H2D/D2H with a 256 MiB round-trip PASS. (`SET_PCIE_SPEED(3)` from an
 already-Gen2 link can return `0x40 INVALID_STATE`; the task retries for 30 s
 and runs again on the next boot.) See `docs/evidence/pcie-gen3-verify.txt` and
 `docs/FINDINGS.md` section 9.
+
+No GPU-Z is required: when no stock VBIOS file is found, the installer builds
+`VBIOSDUMP.EFI` (`efi/vbiosdump`, Rust UEFI app), arms a one-shot `BootNext`,
+and exits with code 42. That EFI app reads the 1 MiB flash window through the
+GPU's BAR0 `NV_PROM_DATA` window (BAR0 + `0x300000`; the card's PCI ROM BAR is
+hardwired to zero and the firmware leaves `RomImage/RomSize` empty) and writes
+`\EFI\30HX\VBIOS_RAW.ROM`; after Windows starts, the installer imports it to
+`C:\ProgramData\cmp-display\vbios.rom` and continues. The GUI build also
+registers a one-shot AtLogon task (`CMP30HX-DumpResume`) so it reopens itself
+after logon and finishes the install. Nothing is written to flash or fuses.

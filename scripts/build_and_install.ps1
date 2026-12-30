@@ -13,6 +13,14 @@ installed via rustup when missing.  Network access is required.
 
   0. Ensure Git + Python 3 (auto-download PortableGit / Python 3.12.10
      embeddable into ToolsDir if not found; skipped when already present).
+  0b. Auto VBIOS capture (-AutoDump, no -StockVbios): if the ESP already holds
+     a valid \EFI\30HX\VBIOS_RAW.ROM dump from the previous boot, import it to
+     C:\ProgramData\cmp-display\vbios.rom and continue.  Otherwise build
+     efi\vbiosdump (CMP30HX VBIOSDUMP.EFI, reads the flash through the GPU
+     BAR0 PROM window), copy it to the ESP, arm a one-shot BootNext for it,
+     optionally register a one-shot AtLogon resume task (-ResumeExe), and exit
+     with code 42 (VBIOS_DUMP_ARMED): reboot, the dumper runs once before
+     Windows, then run this installer again (or let the resume task do it).
   1. Validate the stock VBIOS and build the software override ROM
      (vbios/build_30hx_display_vbios.py; pinned sha256 585ecb87...).
   2. Extract the TU116 FWSEC from that ROM (efi/extract_fwsec.py; pinned
@@ -32,8 +40,17 @@ installed via rustup when missing.  Network access is required.
 Nothing is flashed to SPI and no fuse is programmed.
 
 .PARAMETER StockVbios
-Your own stock CMP 30HX VBIOS dump (90.16.58.00.21, full 1,047,040-byte dump
-or its 327,168-byte Option ROM). If omitted, a file dialog is shown.
+Your own stock CMP 30HX VBIOS dump (90.16.58.00.21, full 1,047,040-byte dump,
+its 327,168-byte Option ROM, or the 1 MiB raw dump written by VBIOSDUMP.EFI).
+If omitted without -AutoDump, a file dialog is shown.
+
+.PARAMETER AutoDump
+Do not ask for a VBIOS file: import a saved/ESP dump, or build and one-shot
+boot VBIOSDUMP.EFI to capture the VBIOS from the card (exit code 42).
+
+.PARAMETER ResumeExe
+With -AutoDump: executable relaunched (with --resume) by a one-shot AtLogon
+scheduled task after the dump boot, so the GUI installer continues by itself.
 
 .PARAMETER BooterBtl1
 Optional: a booter_load_tu11x.bin already downloaded (skips the nv-uefi-unlocker
@@ -63,12 +80,15 @@ param(
     [string]$ToolsDir = 'C:\ProgramData\cmp-display',
     [switch]$EnsureToolsOnly,
     [switch]$ForceAutoTools,
+    [switch]$AutoDump,
+    [string]$ResumeExe = '',
     [switch]$SkipInstall,
     [switch]$SkipVerify,
     [switch]$ForceRebuild
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$DumpExitCode = 42   # VBIOS_DUMP_ARMED: reboot, then run the installer again
 
 # ---------- self elevation ----------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -93,6 +113,9 @@ $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
 $patchPath = Join-Path $here '..\efi\cmpunlocker-30hx-display.patch'
 $patchPath = [IO.Path]::GetFullPath($patchPath)
+
+# The one-shot AtLogon "resume after VBIOS auto-dump" task (if any) is consumed by this run.
+try { Unregister-ScheduledTask -TaskName 'CMP30HX-DumpResume' -Confirm:$false -ErrorAction SilentlyContinue } catch { }
 
 $PinPayload = '46D7E34C6A2FF5F496B6454A0FDC9118231E5860EFE6784965D2DA25674BE267'
 $PinFwsec = 'F63A4C7BC41B197962B92855D871A1A1723EF37410582E5579504ED1DF00727B'
@@ -233,11 +256,12 @@ function Assert-Sha([string]$Path, [string]$Expected, [string]$What) {
 # ---------- preflight ----------
 foreach ($f in @($patchPath, (Join-Path $here 'install_display.ps1'), (Join-Path $repoRoot 'efi\make_payload.py'),
                  (Join-Path $repoRoot 'efi\extract_fwsec.py'), (Join-Path $repoRoot 'efi\extract_booter_from_btl1.py'),
+                 (Join-Path $repoRoot 'efi\vbiosdump\Cargo.toml'), (Join-Path $repoRoot 'efi\vbiosdump\src\main.rs'),
                  (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py'))) {
     if (-not (Test-Path -LiteralPath $f)) { Die "required repo file not found: $f (run this script from the repo's scripts folder)" }
 }
 
-if (-not $EnsureToolsOnly) {
+if (-not $EnsureToolsOnly -and -not $AutoDump) {
     if (-not $StockVbios) {
         try {
             Add-Type -AssemblyName System.Windows.Forms
@@ -273,20 +297,179 @@ if ($EnsureToolsOnly) {
     Write-Host ("git    : {0}" -f $git)
     exit 0
 }
-$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
-$env:Path = "$cargoBin;$env:Path"
-if (Test-Path -LiteralPath $cargoBin) { $env:Path = "$cargoBin;$env:Path" }
-$rustup = (Get-Command rustup.exe -ErrorAction SilentlyContinue)
-if (-not $rustup -and (Test-Path (Join-Path $cargoBin 'rustup.exe'))) { $rustup = Get-Item (Join-Path $cargoBin 'rustup.exe') }
-$cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue)
-if (-not $cargo -and (Test-Path (Join-Path $cargoBin 'cargo.exe'))) { $cargo = Get-Item (Join-Path $cargoBin 'cargo.exe') }
+New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+$script:rustReady = $false
+
+function Initialize-Rust {
+    # Install rustup + the GNU UEFI toolchain on first use; sets $script:cargoExe / $script:tcName.
+    if ($script:rustReady) { return }
+    $tc = 'stable-x86_64-pc-windows-gnu'
+    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+    if ((Test-Path -LiteralPath $cargoBin) -and ($env:Path -notlike "*$cargoBin*")) { $env:Path = "$cargoBin;$env:Path" }
+    $ru = (Get-Command rustup.exe -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if (-not $ru -and (Test-Path (Join-Path $cargoBin 'rustup.exe'))) { $ru = Get-Item (Join-Path $cargoBin 'rustup.exe') }
+    if (-not $ru) {
+        Write-Host '    rustup not found; downloading rustup-init.exe...'
+        $init = Join-Path $WorkDir 'rustup-init.exe'
+        Get-File 'https://win.rustup.rs/x86_64' $init
+        Invoke-Stream { & $init -y --profile minimal --default-toolchain none } 'rustup-init'
+        $ru = (Get-Command rustup.exe -ErrorAction SilentlyContinue | Select-Object -First 1)
+        if (-not $ru -and (Test-Path (Join-Path $cargoBin 'rustup.exe'))) { $ru = Get-Item (Join-Path $cargoBin 'rustup.exe') }
+        if (-not $ru) { Die 'rustup.exe not found after install' }
+    }
+    $ruExe = if ($ru.Source) { $ru.Source } else { $ru.FullName }
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $tcList = (& $ruExe toolchain list 2>&1 | Out-String)
+    $ErrorActionPreference = $prev
+    if ($tcList -notmatch ("(?m)^" + [regex]::Escape($tc))) {
+        Write-Host "    installing Rust toolchain $tc ..."
+        Invoke-Stream { & $ruExe toolchain install $tc --profile minimal } 'rustup toolchain install'
+    }
+    Invoke-Stream { & $ruExe target add x86_64-unknown-uefi --toolchain $tc } 'rustup target add x86_64-unknown-uefi'
+    $ca = (Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if (-not $ca) { Die 'cargo.exe not found after rustup install' }
+    $script:cargoExe = $ca
+    $script:tcName = $tc
+    $env:PYTHON = $py
+    $script:rustReady = $true
+}
+
+function Mount-Esp {
+    param([string]$Drive = 'Q:')
+    if (Test-Path "$Drive\") { return $true }
+    $esp = Get-Partition | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | Select-Object -First 1
+    if (-not $esp) { return $false }
+    $esp | Add-PartitionAccessPath -AccessPath "$Drive\" -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    return (Test-Path "$Drive\")
+}
+
+$RawRomSha = '107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46'
+function Test-RawFlashDump([string]$Path) {
+    # True if the first 0x4FE00 bytes are the pinned stock Option ROM (dumper layout).
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $fs = [IO.File]::OpenRead($Path)
+        try {
+            $buf = New-Object byte[] 0x4FE00
+            $n = $fs.Read($buf, 0, $buf.Length)
+        } finally { $fs.Close() }
+        if ($n -lt 0x4FE00) { return $false }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $h = ($sha.ComputeHash($buf) | ForEach-Object { $_.ToString('x2') }) -join '' } finally { $sha.Dispose() }
+        return ($h -eq $RawRomSha)
+    } catch { return $false }
+}
+
+# ---------- 0b. auto VBIOS capture (dump from the card, no GPU-Z) ----------
+if (-not $EnsureToolsOnly -and $AutoDump -and -not $StockVbios) {
+    Step '0b auto VBIOS capture (card flash window -> vbios.rom)'
+    $dataDir = 'C:\ProgramData\cmp-display'
+    $savedRaw = Join-Path $dataDir 'vbios.rom'
+    $espDrive = 'Q:'
+    $rawFound = ''
+
+    # (a) dump left on the ESP by VBIOSDUMP.EFI during the previous boot
+    if (Mount-Esp $espDrive) {
+        $espRaw = "$espDrive\EFI\30HX\VBIOS_RAW.ROM"
+        if (Test-Path -LiteralPath $espRaw) {
+            if (Test-RawFlashDump $espRaw) {
+                New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+                Copy-Item -LiteralPath $espRaw -Destination $savedRaw -Force
+                $rawFound = $savedRaw
+                Ok ("VBIOS captured from the card: ESP dump -> {0}" -f $savedRaw)
+                Remove-Item -LiteralPath $espRaw -Force -ErrorAction SilentlyContinue
+            } else {
+                Write-Host '    ESP VBIOS_RAW.ROM is not a valid CMP 30HX flash dump; discarding it.'
+                Remove-Item -LiteralPath $espRaw -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } else {
+        Write-Warning "ESP drive $espDrive not accessible"
+    }
+    # (b) a dump captured on an earlier run
+    if (-not $rawFound -and (Test-RawFlashDump $savedRaw)) {
+        $rawFound = $savedRaw
+        Ok ("using previously captured VBIOS dump: {0}" -f $savedRaw)
+    }
+
+    if ($rawFound) {
+        $StockVbios = $rawFound
+    } else {
+        # No dump yet: build CMP30HX VBIOSDUMP.EFI, put it on the ESP, arm a one-shot boot.
+        Initialize-Rust
+        $dumperSrc = Join-Path $repoRoot 'efi\vbiosdump'
+        # Cargo/GNU ld cannot link from the non-ASCII repo path -> build in an ASCII work dir.
+        $dumperBuild = 'C:\ProgramData\cmp-display\work\vbiosdump-build'
+        New-Item -ItemType Directory -Force -Path (Join-Path $dumperBuild 'src') | Out-Null
+        foreach ($f in 'Cargo.toml', 'Cargo.lock', 'src\main.rs') {
+            $s = Join-Path $dumperSrc $f
+            if (Test-Path -LiteralPath $s) { Copy-Item -LiteralPath $s -Destination (Join-Path $dumperBuild $f) -Force }
+        }
+        Push-Location $dumperBuild
+        try {
+            Invoke-Stream { & $script:cargoExe "+$($script:tcName)" build --locked --release --target x86_64-unknown-uefi } 'cargo build vbiosdump'
+        } finally { Pop-Location }
+        $dumperOut = Join-Path $dumperBuild 'target\x86_64-unknown-uefi\release\cmp30hx-vbiosdump.efi'
+        if (-not (Test-Path -LiteralPath $dumperOut)) { Die "VBIOS dumper build output missing: $dumperOut" }
+        $dumperSha = (Get-FileHash -LiteralPath $dumperOut -Algorithm SHA256).Hash
+        Write-Host ("    built VBIOSDUMP.EFI len={0} sha256={1}" -f (Get-Item -LiteralPath $dumperOut).Length, $dumperSha)
+
+        if (-not (Mount-Esp $espDrive)) { Die "ESP drive $espDrive not accessible; cannot install the VBIOS dumper" }
+        New-Item -ItemType Directory -Force -Path "$espDrive\EFI\30HX" | Out-Null
+        Copy-Item -LiteralPath $dumperOut -Destination "$espDrive\EFI\30HX\VBIOSDUMP.EFI" -Force
+        Remove-Item -LiteralPath "$espDrive\EFI\30HX\VBIOS_RAW.ROM" -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath "$espDrive\EFI\30HX\VBIOSDUMP.TXT" -Force -ErrorAction SilentlyContinue
+        Ok ("installed {0}\EFI\30HX\VBIOSDUMP.EFI" -f $espDrive)
+
+        # One-shot BootNext (BootOrder keeps Windows Boot Manager first).
+        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $armOut = & $py (Join-Path $here 'uefi_boot_helper.py') --arm-oneshot '\EFI\30HX\VBIOSDUMP.EFI' 'VBIOS-dump' 2>&1
+        $armCode = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        $armOut | ForEach-Object { Write-Host ("    " + $_) }
+        if ($armCode -ne 0) { Die 'failed to arm one-shot BootNext for the VBIOS dumper' }
+
+        # One-shot AtLogon task: relaunch the GUI installer (elevated, interactive) after the dump boot.
+        if ($ResumeExe -and (Test-Path -LiteralPath $ResumeExe)) {
+            try {
+                $taskName = 'CMP30HX-DumpResume'
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+                $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+                $action = New-ScheduledTaskAction -Execute $ResumeExe -Argument '--resume'
+                $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+                $trigger.Delay = 'PT15S'
+                $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+                $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 45)
+                Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force `
+                    -Description 'CMP 30HX: resume the installer once after the VBIOS auto-dump boot' | Out-Null
+                Ok ("auto-resume task registered: {0} --resume (next logon)" -f $ResumeExe)
+            } catch {
+                Write-Host ("    could not register auto-resume task: " + $_.Exception.Message)
+            }
+        }
+
+        Write-Host ''
+        Write-Host '==============================================================' -ForegroundColor Yellow
+        Write-Host '  VBIOS auto-dump scheduled (reboot required).' -ForegroundColor Yellow
+        Write-Host '  Next boot: VBIOSDUMP.EFI runs once before Windows, reads the VBIOS' -ForegroundColor Yellow
+        Write-Host '  through the GPU flash window, writes \EFI\30HX\VBIOS_RAW.ROM, then' -ForegroundColor Yellow
+        Write-Host '  Windows starts (one-shot BootNext; BootOrder is not changed).' -ForegroundColor Yellow
+        if ($ResumeExe -and (Test-Path -LiteralPath $ResumeExe)) {
+            Write-Host '  After you log in, the installer reopens and finishes automatically.' -ForegroundColor Yellow
+        } else {
+            Write-Host '  After the reboot, run the installer again to finish.' -ForegroundColor Yellow
+        }
+        Write-Host '==============================================================' -ForegroundColor Yellow
+        exit $DumpExitCode
+    }
+}
 
 Write-Host ("CMP 30HX one-click build + install")
 Write-Host ("  repo      : {0}" -f $repoRoot)
 Write-Host ("  stock rom : {0}" -f $StockVbios)
 Write-Host ("  work dir  : {0}" -f $WorkDir)
 Write-Host ("  python    : {0}" -f $py)
-New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
 # ---------- 1. VBIOS override ROM (validates the stock input, gives us a 327168-byte ROM) ----------
 Step '1/6 stock VBIOS -> override ROM (also validates the dump)'
@@ -356,32 +539,13 @@ Assert-Sha (Join-Path $unlockDir 'booter_ucode_prod.bin') $PinBooter 'booter_uco
 
 # ---------- 5. Rust toolchain + build ----------
 Step '5/6 build cmp40-unlock-full.efi (Rust)'
-$tcName = 'stable-x86_64-pc-windows-gnu'
-if (-not $rustup) {
-    Write-Host '    rustup not found; downloading rustup-init.exe...'
-    $init = Join-Path $WorkDir 'rustup-init.exe'
-    Get-File 'https://win.rustup.rs/x86_64' $init
-    Invoke-Stream { & $init -y --profile minimal --default-toolchain none } 'rustup-init'
-    $rustup = Get-Command rustup.exe -ErrorAction SilentlyContinue
-    if (-not $rustup -and (Test-Path (Join-Path $cargoBin 'rustup.exe'))) { $rustup = Get-Item (Join-Path $cargoBin 'rustup.exe') }
-    if (-not $rustup) { Die 'rustup.exe not found after install' }
-}
-$rustupExe = if ($rustup.Source) { $rustup.Source } else { $rustup.FullName }
-$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$tcList = (& $rustupExe toolchain list 2>&1 | Out-String)
-$ErrorActionPreference = $prev
-if ($tcList -notmatch ("(?m)^" + [regex]::Escape($tcName))) {
-    Write-Host "    installing Rust toolchain $tcName ..."
-    Invoke-Stream { & $rustupExe toolchain install $tcName --profile minimal } 'rustup toolchain install'
-}
-Invoke-Stream { & $rustupExe target add x86_64-unknown-uefi --toolchain $tcName } 'rustup target add x86_64-unknown-uefi'
-$cargoExe = (Get-Command cargo.exe -ErrorAction SilentlyContinue)
-if (-not $cargoExe) { Die 'cargo.exe not found after rustup install' }
-$env:PYTHON = $py
+Initialize-Rust
+$tcName = $script:tcName
+$cargoExe = $script:cargoExe
 Push-Location (Join-Path $srcDir 'windows\efi-rust')
 try {
-    Invoke-Stream { & cargo.exe "+$tcName" fetch --locked --target x86_64-unknown-uefi } 'cargo fetch'
-    Invoke-Stream { & cargo.exe "+$tcName" build --locked --offline --release --target x86_64-unknown-uefi -p cmp40-efi --features unlock --bin cmp40-unlock-full } 'cargo build'
+    Invoke-Stream { & $cargoExe "+$tcName" fetch --locked --target x86_64-unknown-uefi } 'cargo fetch'
+    Invoke-Stream { & $cargoExe "+$tcName" build --locked --offline --release --target x86_64-unknown-uefi -p cmp40-efi --features unlock --bin cmp40-unlock-full } 'cargo build'
 } finally { Pop-Location }
 $efiOut = Join-Path $srcDir 'windows\efi-rust\target\x86_64-unknown-uefi\release\cmp40-unlock-full.efi'
 if (-not (Test-Path -LiteralPath $efiOut)) { Die "EFI output missing: $efiOut" }

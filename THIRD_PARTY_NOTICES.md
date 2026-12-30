@@ -52,6 +52,18 @@ It builds on work released by others; their licenses remain in force.
   third-party "CMP30HX Unlocker v1.1" package, which is not redistributed
   here.
 
+## efi/vbiosdump (CMP30HX VBIOSDUMP.EFI)
+
+- Original code of this repository (GPL-2.0): a small Rust UEFI application
+  built with the `uefi` crate (uefi-rs, MIT OR Apache-2.0) that captures the
+  card's VBIOS from the GPU flash window at BAR0 + `0x300000`.
+- The register offset `NV_PROM_DATA(i) = 0x00300000 + i` and the flash-read
+  approach follow NVIDIA's open-gpu-kernel-modules
+  (`src/nvidia/src/kernel/gpu/vbios/arch/turing/kern_vbios_tu102.c` and
+  `src/common/inc/swref/published/turing/tu102/dev_ext_devices.h`, MIT OR
+  GPL-2.0). No NVIDIA code or firmware binary is included; only the documented
+  register offset is used.
+
 ## Calibration data
 
 - `vbios/build_30hx_display_vbios.py` embeds small display calibration

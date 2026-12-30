@@ -2,11 +2,15 @@
 //
 // Put CMP30HX-Setup.exe in the repository root (next to OneClick-Install.cmd).
 // Double-click it: UAC prompt (manifest requireAdministrator) -> it looks for a
-// stock CMP 30HX VBIOS dump (*30hx*.rom / *90.16.58*.rom) next to the exe,
-// in the user's Desktop / Documents / Downloads; if none or several are found
-// it shows a file dialog.  It then runs scripts\build_and_install.ps1 with
-// output streamed into the window, and finally offers "Reboot now" /
-// "Reboot later" (or shows the failure log path).
+// stock CMP 30HX VBIOS dump (*30hx*.rom / *90.16.58*.rom, or a previously
+// captured C:\ProgramData\cmp-display\vbios.rom) next to the exe, in the
+// user's Desktop / Documents / Downloads.  If none is found it does NOT ask for
+// a file: scripts\build_and_install.ps1 -AutoDump installs VBIOSDUMP.EFI on
+// the ESP and arms a one-shot BootNext; after the reboot the dumper captures
+// the VBIOS from the card and a one-shot AtLogon task relaunches this installer
+// (--resume) to finish.  Output is streamed into the window; exit code 42
+// means "VBIOS dump scheduled, reboot"; exit code 0 offers "Reboot now" /
+// "Reboot later".
 //
 // Build (Windows built-in .NET Framework 4 C# compiler, no SDK):
 //   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
@@ -51,6 +55,8 @@ class MainForm : Form
     public MainForm(string[] args)
     {
         repoDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        // Optional: path to a stock VBIOS dump as first argument. "--resume" is
+        // passed by the one-shot AtLogon task after the VBIOS auto-dump boot.
         if (args != null && args.Length > 0 && File.Exists(args[0])) vbios = args[0];
 
         Text = "CMP 30HX 显示解锁 一键安装";
@@ -69,7 +75,7 @@ class MainForm : Form
         Controls.Add(title);
 
         Label sub = new Label();
-        sub.Text = "不改 BIOS、不写熔丝。程序会自动选择原厂 VBIOS（GPU-Z 的 Save BIOS 得到的 .rom），构建 EFI 并安装。";
+        sub.Text = "不改 BIOS、不写熔丝。有原厂 VBIOS 文件会自动使用；没有时会重启一次自动从显卡抓取，然后继续构建 EFI 并安装。";
         sub.AutoSize = true;
         sub.ForeColor = Color.DimGray;
         sub.Location = new Point(20, 48);
@@ -198,6 +204,10 @@ class MainForm : Form
         {
             foreach (string c in cands) if (Path.GetFileName(c).ToLowerInvariant().Contains("stock")) return c;
         }
+        if (cands.Count > 0) return null;
+        // VBIOS previously captured from the card by VBIOSDUMP.EFI
+        string savedRaw = @"C:\ProgramData\cmp-display\vbios.rom";
+        if (File.Exists(savedRaw)) return savedRaw;
         return null;
     }
 
@@ -217,30 +227,7 @@ class MainForm : Form
             vbios = AutoFindVbios();
             if (vbios != null) AppendLog("自动找到原厂 VBIOS: " + vbios);
         }
-        if (vbios == null || !File.Exists(vbios))
-        {
-            using (OpenFileDialog dlg = new OpenFileDialog())
-            {
-                dlg.Title = "选择你的 CMP 30HX 原厂 VBIOS（GPU-Z 点 Save BIOS 保存的 .rom）";
-                dlg.Filter = "VBIOS dump (*.rom;*.bin)|*.rom;*.bin|All files (*.*)|*.*";
-                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                string dl = Path.Combine(profile, "Downloads");
-                dlg.InitialDirectory = Directory.Exists(dl) ? dl : profile;
-                if (dlg.ShowDialog(this) != DialogResult.OK)
-                {
-                    statusLabel.Text = "已取消（没有选择 VBIOS）";
-                    statusLabel.ForeColor = Color.DimGray;
-                    return;
-                }
-                vbios = dlg.FileName;
-            }
-        }
-        if (!File.Exists(vbios))
-        {
-            statusLabel.Text = "VBIOS 文件不存在";
-            statusLabel.ForeColor = Color.Firebrick;
-            return;
-        }
+        bool autoDump = (vbios == null || !File.Exists(vbios));
 
         string work = @"C:\ProgramData\cmp-display\work";
         try { Directory.CreateDirectory(work); } catch { }
@@ -250,12 +237,30 @@ class MainForm : Form
         statusLabel.Text = "正在构建并安装，请稍候（首次可能需要几分钟下载工具链）...";
         statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
         AppendLog("CMP 30HX 一键安装  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-        AppendLog("VBIOS: " + vbios);
+        if (autoDump)
+        {
+            AppendLog("VBIOS: 未找到现成文件，将自动从显卡抓取（需要重启一次；如 ESP 上已有抓取结果会直接使用）");
+        }
+        else
+        {
+            AppendLog("VBIOS: " + vbios);
+        }
         AppendLog("日志 : " + logFile);
         AppendLog("");
 
+        string extraArgs;
+        if (autoDump)
+        {
+            // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
+            // registers a one-shot AtLogon task that relaunches this exe with --resume.
+            extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") + "'";
+        }
+        else
+        {
+            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'";
+        }
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" +
-                       builder.Replace("'", "''") + "' -StockVbios '" + vbios.Replace("'", "''") + "'";
+                       builder.Replace("'", "''") + "'" + extraArgs;
 
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = "powershell.exe";
@@ -290,7 +295,21 @@ class MainForm : Form
         running = false;
         try { exitCode = proc.ExitCode; } catch { exitCode = -1; }
         try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
-        if (exitCode == 0)
+        if (exitCode == 42)
+        {
+            statusLabel.Text = "已安排重启自动抓取 VBIOS：重启后会自动继续安装（请重新登录 Windows）。";
+            statusLabel.ForeColor = Color.FromArgb(160, 90, 0);
+            AppendLog("");
+            AppendLog("========== VBIOS DUMP SCHEDULED (exit 42) ==========");
+            AppendLog("下一步：点“立即重启”。开机前会先运行一次 VBIOSDUMP.EFI 从显卡读取 VBIOS");
+            AppendLog("（只读，不刷写），随后进入 Windows；登录后本安装器会自动重新打开并继续安装。");
+            AppendLog("如果登录后没有自动弹出，请再双击一次本安装器即可。");
+            btnOpenLog.Visible = true;
+            btnLater.Visible = true;
+            btnReboot.Visible = true;
+            btnReboot.Focus();
+        }
+        else if (exitCode == 0)
         {
             statusLabel.Text = "安装完成！重启后生效：显示解锁（DP）+ PCIe Gen3 x16。";
             statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
