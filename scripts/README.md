@@ -7,7 +7,8 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 
 | file | purpose |
 |---|---|
-| `../OneClick-Install.cmd` | double-click entry (root): runs `oneclick_install.ps1`; pick VBIOS in the file dialog, build + install, offers reboot |
+| `../CMP30HX-Setup.exe` | **double-click GUI installer (recommended)**: auto-elevates, auto-finds the stock VBIOS (`*30hx*.rom` / `*90.16.58*.rom` in exe dir/parent/Desktop/Documents/Downloads) or shows a file dialog, streams the build+install log, then offers 立即重启 / 稍后重启; source `../tools/oneclick/CMP30HXSetup.cs` |
+| `../OneClick-Install.cmd` | console double-click entry (root): runs `oneclick_install.ps1`; pick VBIOS in the file dialog, build + install, offers reboot |
 | `oneclick_install.ps1` | self-elevating wrapper: VBIOS file dialog (or `-StockVbios`), runs `build_and_install.ps1`, tees log to `C:\ProgramData\cmp-display\work\oneclick-*.log`, asks `Reboot now? [Y/n]`; `-NoRebootPrompt` for scripted runs |
 | `build_and_install.ps1` | one-click: stock VBIOS -> override ROM + FWSEC -> nv-uefi-unlocker Booter -> payload -> clone cmpunlocker at dcdf63d + patch -> Rust toolchain + cargo build -> `install_display.ps1` (self-elevates, ~60 s warm) |
 | `install_display.ps1` | one-shot installer: ESP EFI copy, VBIOS override build, registry profile, SYSTEM task, arm BootNext |

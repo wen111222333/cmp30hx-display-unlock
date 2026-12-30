@@ -47,7 +47,8 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 ## 仓库结构
 
 ```
-OneClick-Install.cmd     双击一键安装（调 scripts/oneclick_install.ps1）
+CMP30HX-Setup.exe        双击即用 GUI 安装程序（tools/oneclick/CMP30HXSetup.cs 编译）
+OneClick-Install.cmd     双击控制台版一键安装（调 scripts/oneclick_install.ps1）
 efi/                     EFI 源码补丁与构建脚本
   cmpunlocker-30hx-display.patch   相对 Cyridd/cmpunlocker dcdf63d 的补丁
   make_payload.py                  生成 5 写 TU116 V67 payload（sha 46d7e34c…）
@@ -67,6 +68,7 @@ scripts/
   verify_display.ps1               安装后/重启后自检（设备/显示/PCIe Gen3 带宽）
   pcie_bw_test.py                  CUDA 锁页内存带宽/校验脚本（判断实际 PCIe 代际）
 tools/
+  oneclick/CMP30HXSetup.cs         双击 GUI 安装程序源码（+ app.manifest，csc 编译为根目录 CMP30HX-Setup.exe）
   gen3set/Gen3Set.cs               PCIe Gen3 链路设置器（RM BUS_SET_PCIE_SPEED，csc 编译，SYSTEM 开机任务）
 docs/
   FINDINGS.md                      根因与实验结论（WPR 落点、payload、ROM 校验和等）
@@ -77,19 +79,23 @@ licenses/                          第三方许可证
 
 ## 快速开始
 
-### 方式 0：双击一键安装（小白推荐）
+### 方式 0：双击即用（小白推荐）
 
 前提：已装 Git、Python 3（勾选 Add to PATH）、联网、NVIDIA 驱动，显卡是 ASUS CMP 30HX `90.16.58.00.21`。
 先用 GPU-Z 点 “Save BIOS” 保存一份原厂 VBIOS（`*.rom`）。
 
-1. 双击仓库根目录的 **`OneClick-Install.cmd`**（SmartScreen 提示时点“更多信息 → 仍要运行”）
-2. 弹 UAC 点“是” → 弹出文件框选择刚才保存的 VBIOS `.rom`
-3. 等待约 1 分钟（首次会自动下载 Rust 工具链/输入，可能几分钟），看到绿色 `INSTALL COMPLETE`
-4. 提示 `Reboot now? [Y/n]` 直接回车重启；重启后自检：
+**推荐：双击仓库根目录的 `CMP30HX-Setup.exe`**（图形界面，SmartScreen 提示时点“更多信息 → 仍要运行”）
+1. UAC 点“是”
+2. 程序会自动在 exe 同目录/上级目录/桌面/文档/下载里找 `*30hx*.rom` / `*90.16.58*.rom`（找到就直接用，不用选）；找不到或找到多个才弹文件框
+3. 窗口里实时显示构建/安装日志，约 1 分钟（首次会下载 Rust 工具链/输入，可能几分钟）
+4. 完成后变绿显示 **安装完成**，点 **立即重启** 即可；失败会显示原因和“打开日志文件”
+5. 重启后自检：
    `powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1`
    （看到 `VERIFICATION: PASS` 即成功）
 
-（也可把 `.rom` 文件直接拖到 `OneClick-Install.cmd` 上；日志在 `C:\ProgramData\cmp-display\work\oneclick-*.log`。）
+也可以把 `.rom` 直接拖到 `CMP30HX-Setup.exe` 图标上跳过自动查找。GUI 日志：`C:\ProgramData\cmp-display\work\setup-gui-*.log`。
+
+备选：双击 **`OneClick-Install.cmd`**（控制台版，同样自动提权/选文件/构建安装并询问是否重启；日志 `oneclick-*.log`）。
 
 ### 方式 A：命令行一键构建 + 安装
 
