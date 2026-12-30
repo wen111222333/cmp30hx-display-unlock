@@ -7,6 +7,7 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 
 | file | purpose |
 |---|---|
+| `build_and_install.ps1` | one-click: stock VBIOS -> override ROM + FWSEC -> nv-uefi-unlocker Booter -> payload -> clone cmpunlocker at dcdf63d + patch -> Rust toolchain + cargo build -> `install_display.ps1` (self-elevates, ~60 s warm) |
 | `install_display.ps1` | one-shot installer: ESP EFI copy, VBIOS override build, registry profile, SYSTEM task, arm BootNext |
 | `uninstall_display.ps1` | rollback: removes task, clears BootNext/BootOrder slot, removes registry values (restores backup), removes ESP EFI |
 | `display_autostart.ps1` | SYSTEM AtStartup wrapper: checks the newest ESP EFI log, prunes old EFI logs (keeps 20), calls `display_bootnext_arm.py`, logs to `C:\ProgramData\cmp-display\display-autostart.log` |
@@ -16,6 +17,25 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 | `pcie_bw_test.py` | CUDA pinned-memory bandwidth + integrity check used by `verify_display.ps1` (Gen3 x16 ~12 GB/s) |
 
 ## Install
+
+### One-click (build + install)
+
+Requires admin rights, Git, Python 3 and network access. The script
+self-elevates, downloads `nv-uefi-unlocker v2.3.0-rc5` and installs the Rust
+`stable-x86_64-pc-windows-gnu` toolchain (with target `x86_64-unknown-uefi`)
+if missing, then builds and installs everything:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1 `
+    -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
+```
+
+Work dir: `C:\ProgramData\cmp-display\build` (~115 MB: cmpunlocker clone with
+cargo target, nv-uefi-unlocker zip/extracted inputs, extracted FWSEC/ROM).
+Options: `-WorkDir`, `-BooterBtl1 <booter_load_tu11x.bin>` (skip the download),
+`-SkipInstall` (build only), `-SkipVerify`, `-ForceRebuild`.
+
+### Manual (build first, then install)
 
 1. Build the EFI (`..\efi\README.md`) -> `cmp40-unlock-full.efi`.
 2. Get your own stock CMP 30HX VBIOS dump (`90.16.58.00.21`, full 1,047,040 B

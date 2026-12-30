@@ -85,7 +85,16 @@ if ($py -and (Test-Path -LiteralPath $bwScript)) {
             $minBw = [Math]::Min($h2d, $d2h)
             $gen = if ($minBw -ge 9.0) { 'Gen3 x16' } elseif ($minBw -ge 4.5) { 'Gen2 x16' } else { 'below Gen2' }
             $lines.Add(("PCIe bandwidth  : H2D {0} GB/s, D2H {1} GB/s -> {2}" -f $h2d, $d2h, $gen))
-            if ($minBw -lt 9.0) { $ok = $false }
+            if ($minBw -ge 9.0) {
+                $lines.Add('link note       : Gen3 x16 active (RM reports cap=Gen3/max=Gen3; nvidia-smi Current/Device fields are misleading)')
+            } elseif ($minBw -ge 4.5) {
+                $lines.Add('link note       : Gen2 x16 active. RM usually reports cap=Gen3/max=Gen3 after driver load, but some boots')
+                $lines.Add('                  fall back to Gen2 and SET_PCIE_SPEED(3) then returns 0x40 INVALID_STATE; a warm reboot')
+                $lines.Add('                  usually re-trains to Gen3. This is not a display-unlock failure.')
+            } else {
+                $lines.Add('link note       : bandwidth below Gen2 x16 - check the PCIe slot/link')
+                $ok = $false
+            }
             if ($mI.Success) {
                 $integ = $mI.Groups[1].Value.Trim()
                 $lines.Add(("CUDA integrity  : {0}" -f $integ))

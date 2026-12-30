@@ -54,11 +54,31 @@ System
      nvidia-smi: Display Attached: Yes, Display Active: Enabled
      System event log: no WHEA / PCIe / nvlddmkm errors around the transfers
 
+6) Gen2 fallback and SET_PCIE_SPEED attempts (same day, later boots)
+   Two boots (12:43, 12:47) with the same EFI code, same registry, same display
+   state came up at Gen2 x16 instead:
+     RM raw: caps=00453d03 sta=11020140 gen=00012000
+     -> cur=Gen2 x16, max=Gen3 x16, cap=Gen3, gpuGen=Gen1, speedChangesDisabled=false
+     CUDA: H2D 6.71 GB/s / D2H 6.68 GB/s (integrity PASS)  [Gen2 x16 ~64 Gbit/s raw]
+   RM NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED while at Gen2 (NvAdminDevice escape):
+     non-elevated: SET_PCIE_SPEED(3) -> 0x1B NV_ERR_INSUFFICIENT_PERMISSIONS
+     elevated    : SET_PCIE_SPEED(2) -> 0x40 NV_ERR_INVALID_STATE
+                   SET_PCIE_SPEED(3) -> 0x40 NV_ERR_INVALID_STATE (link stays Gen2)
+   Three further plain warm reboots (13:05, 13:08, 13:11, 13:13) with the same
+   EFI (15E8AC36) and with the one-click rebuild (F16498ED, COFF timestamp + PDB
+   GUID differ only) returned to Gen3 x16: RM cur=Gen3 x16, CUDA 12.1-12.7 GB/s.
+   nvidia-smi printed "Current: 1 / Device Current: 1 / Device Max: 1 / Host Max: 3"
+   in both the Gen3 and the Gen2 states.
+
 Conclusion
-  After the display-unlock EFI hands off without FLR and nvlddmkm initialises in
-  CPU-RM mode with RMPcieLinkSpeed=5, the RTX/CMP TU116 link trains to PCIe 3.0
-  x16 (8.0 GT/s).  No extra EFI Gen3 policy/TLS payload writes are required: the
-  fuse-shadow stage already clears the three Gen3 disable shadows
-  (OPT_DISABLE_GEN3_SPEED 0x21250, OPT_PCIE_BOOT_GEN23_DISABLE 0x2157c,
-  OPT_PCIE_BOOT_GEN3_DISABLE 0x21580 -> g3=0 g23=0 bg3=0).  EFI-stage LCAP=0x453d02
-  and nvidia-smi's "Current: 1" describe the pre-driver/idle state only.
+  With the 5-write display-unlock EFI (no XVE/XP3G gate opens, Gen3 policy stage
+  skipped), nvlddmkm in CPU-RM mode with RMPcieLinkSpeed=5 applies its own PCIe
+  policy after load (RM cap/max=Gen3) and the link trains to PCIe 3.0 x16
+  (8.0 GT/s) on most boots - 6 of 8 measured boots, 12.1-12.7 GB/s verified by
+  CUDA pinned copies - but it is not forced: 2 of 8 boots stayed at Gen2 x16
+  (6.7 GB/s) and RM SET_PCIE_SPEED(3) cannot upgrade a Gen2 link (0x40
+  NV_ERR_INVALID_STATE); later warm reboots re-trained to Gen3.  EFI-stage
+  LCAP=0x453d02 and nvidia-smi's "Current: 1" describe the pre-driver/idle state
+  only.  A forced Gen3 path (XVE/XP3G policy written by the EFI) would need 7
+  payload writes + a working terminal, which is not achievable with the current
+  TU116 0x18-frame payload layout (see docs/FINDINGS.md section 9).

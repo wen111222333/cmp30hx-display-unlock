@@ -27,11 +27,15 @@ NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
 | 核显 | 继续带 `H24F8` 1920×1080@120 Hz 副屏 |
 | DVI（J5/TMDS） | VBIOS 表已包含 TMDS/连接器配置，**未接显示器实测** |
 | 启动 | 重启自动生效（SYSTEM 任务重挂 `BootNext`），已连续多轮重启验证 |
-| PCIe 链路（驱动加载后） | **Gen3 x16（8.0 GT/s）**：RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1 GB/s** / D2H **12.5 GB/s**，256 MiB 往返校验 PASS |
+| PCIe 链路（驱动加载后） | **多数启动为 Gen3 x16（8.0 GT/s）**：RM `BUS_GET_INFO_V2` `cur=Gen3 x16 / max=Gen3 x16 / cap=Gen3`；CUDA 锁页内存实测 H2D **12.1–12.5 GB/s** / D2H **12.5–12.7 GB/s**，256 MiB 往返校验 PASS。**少数启动会回落到 Gen2 x16（约 6.7 GB/s）**，详见下方说明 |
 
 > 注：EFI 结束时的 `LCAP=00453d02`、`gpu_tls=false` 是驱动加载前的状态；`nvidia-smi -q`
-> 在本卡/本驱动上会显示 `PCIe Generation Current: 1 / Device Max: 1`（误导性，见证据文件）。
-> 驱动以 `RMPcieLinkSpeed=5` 加载后自己把链路训练到 Gen3 x16，不需要额外的 Gen3 payload 写。
+> 在本卡/本驱动上永远显示 `PCIe Generation Current: 1 / Device Max: 1`（Gen3 和 Gen2 时都这样，误导性；
+> 用 `scripts/pcie_bw_test.py` 或 RM 查询判断）。
+> 驱动以 `RMPcieLinkSpeed=5` 加载后自己做 PCIe 策略与链路训练（不需要 EFI 的 Gen3 payload 门/策略写）：
+> 观测到 8 次启动中 6 次训练到 Gen3 x16、2 次停在 Gen2 x16（同一 EFI/注册表）；停在 Gen2 时
+> 手动发 RM `SET_PCIE_SPEED(3)` 返回 `0x40 NV_ERR_INVALID_STATE`（无法从 Gen2 强制升级，非管理员为 `0x1B`），
+> 但下一次热重启通常会回到 Gen3。`verify_display.ps1` 不因 Gen2 判失败，只如实报告代际。
 
 验证摘录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt)、
 [`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
@@ -64,6 +68,27 @@ licenses/                          第三方许可证
 ```
 
 ## 快速开始
+
+### 方式 A：一键构建 + 安装（推荐）
+
+前提：Windows 管理员权限、已装 Git 与 Python 3、能联网；有 NVIDIA 驱动（提供 GSP 固件源）和一张 30HX。
+Rust 工具链（`stable-x86_64-pc-windows-gnu` + `x86_64-unknown-uefi`）缺失时会自动安装。
+
+```powershell
+# 备份你自己的 CMP 30HX 原厂 VBIOS（90.16.58.00.21 完整 dump 或 327,168 B Option ROM）
+powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 `
+    -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
+```
+
+脚本自动完成：校验 VBIOS 并生成 override ROM → 提取 TU116 FWSEC → 下载
+`nv-uefi-unlocker v2.3.0-rc5` 并跑 `make-usbroot.ps1 -Family 16` 取 Booter →
+生成 5 写 payload → clone `Cyridd/cmpunlocker @ dcdf63d` 并打补丁 → `cargo build`
+→ 调用 `install_display.ps1` + 自检。工作目录 `C:\ProgramData\cmp-display\build`
+（约 115 MB，含源码、crate 缓存与 nv-uefi-unlocker 输入）。可选参数：
+`-WorkDir`、`-BooterBtl1 <已下载的 booter_load_tu11x.bin>`、`-SkipInstall`（只构建）、
+`-SkipVerify`、`-ForceRebuild`。本机实测全流程约 60 秒（不含首次 Rust 工具链下载）。
+
+### 方式 B：手动构建 + 安装
 
 1. 备份你自己的 CMP 30HX 原厂 VBIOS（`90.16.58.00.21` 完整 1,047,040 B dump，
    或其中 327,168 B Option ROM 副本）。
@@ -159,6 +184,9 @@ window (`IMAGE_BYTES` 2 MiB instead of the 29 MiB GSP image size). A software
 each boot. Verified: 30HX DP drives a P2710R-PRO at 2560x1440@120 Hz as
 primary; `Display Active: Enabled`. DVI tables are patched but untested.
 After the Windows driver loads with `RMPcieLinkSpeed=5`, the link trains to
-PCIe 3.0 x16: RM `BUS_GET_INFO_V2` reports `cur=Gen3 x16 / max=Gen3 x16`, and
-CUDA pinned-memory copies measure 12.1 GB/s H2D / 12.5 GB/s D2H with a 256 MiB
-round-trip pattern PASS (see `docs/evidence/pcie-gen3-verify.txt`).
+PCIe 3.0 x16 on most boots: RM `BUS_GET_INFO_V2` reports `cur=Gen3 x16 /
+max=Gen3 x16`, and CUDA pinned-memory copies measure 12.1-12.7 GB/s H2D/D2H
+with a 256 MiB round-trip pattern PASS. Some boots fall back to Gen2 x16
+(~6.7 GB/s); RM `SET_PCIE_SPEED(3)` does not upgrade a Gen2 link (0x40
+INVALID_STATE), a later warm reboot usually re-trains to Gen3. See
+`docs/evidence/pcie-gen3-verify.txt` and `docs/FINDINGS.md` section 9.
