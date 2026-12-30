@@ -1,0 +1,138 @@
+# CMP 30HX (TU116) 无 FLR 显示输出解锁
+
+GitHub: <https://github.com/wen111222333/cmp30hx-display-unlock>
+
+**ASUS CMP 30HX（TU116-100，`10de:2189`，6 GiB，VBIOS `90.16.58.00.21`）在 Windows 下解锁 DisplayPort 显示输出的纯软件方案。**
+
+- **零 SPI 刷写、零 OTP 熔丝写入**（`FUSE_WDATA=0`），不改 `nvlddmkm.sys`
+- 不修改 `bootmgfw.efi` / BCD / `\EFI\Boot\bootx64.efi`
+- 每次开机通过一次性 `BootNext` 运行 EFI：解锁 GPU/显示状态后链入 Windows，**不做 FLR**，Windows 驱动同轮初始化成功
+- **静默启动**：EFI 默认关闭屏幕控制台输出（日志仍写入 ESP `\EFI\40HX\LOGS\`；需要调试时给启动项加 `--console`）
+- 软件 `vbios` 注册表覆盖（327,168 字节 Option ROM）+ 驱动显示 profile 键
+
+> 这是个人实验项目，不是 NVIDIA / ASUS 官方支持的操作。请在能承担风险、且有核显/恢复手段的机器上使用。自备 VBIOS 备份与恢复路径。
+
+## 实测结果
+
+测试机：MSI H81M-E33（BIOS V6.8）/ i3-4160 / Windows 10 22H2 19045 /
+NVIDIA 驱动 **621.72**（`32.0.16.2172`），CPU-RM（legacy）模式
+（`EnableGpuFirmware=0` + `RmDisableGspLoad=1`），第二屏接 Intel HD 4400。
+
+| 项目 | 结果 |
+|---|---|
+| 30HX 设备状态 | **OK**，无 Code 43 |
+| `nvidia-smi` | `Display Attached: Yes` / **`Display Active: Enabled`** |
+| NVAPI 输出 | `allOut=0xf00 conn=0x400 active=0x400`，Out `0x400` EDID OK（256 B，`P2710R-PRO`） |
+| 显示路径 | 30HX **DP（J1）**驱动 `P2710R-PRO` **2560×1440@120 Hz**，主屏（`DP_EXT`，pclk 497.75 MHz，实时扫描线） |
+| 核显 | 继续带 `H24F8` 1920×1080@120 Hz 副屏 |
+| DVI（J5/TMDS） | VBIOS 表已包含 TMDS/连接器配置，**未接显示器实测** |
+| 启动 | 重启自动生效（SYSTEM 任务重挂 `BootNext`），已连续多轮重启验证 |
+
+验证摘录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt)。
+
+## 仓库结构
+
+```
+efi/                     EFI 源码补丁与构建脚本
+  cmpunlocker-30hx-display.patch   相对 Cyridd/cmpunlocker dcdf63d 的补丁
+  make_payload.py                  生成 5 写 TU116 V67 payload（sha 46d7e34c…）
+  extract_booter_from_btl1.py      从 nv-uefi-unlocker 包提取 TU116 Booter
+  extract_fwsec.py                 从自己的 VBIOS 提取 FWSEC
+  README.md                        构建步骤
+vbios/
+  build_30hx_display_vbios.py      从自己的原厂 VBIOS 生成显示覆盖 ROM
+  README.md                        补丁内容 / 校验和 / 已知限制
+scripts/
+  install_display.ps1              一键安装（ESP EFI + ROM + 注册表 + 计划任务 + BootNext）
+  uninstall_display.ps1            回滚
+  display_autostart.ps1            SYSTEM 开机任务包装脚本
+  display_bootnext_arm.py          重挂一次性 BootNext
+  uefi_boot_helper.py              NVRAM BootNext/BootOrder 助手
+docs/
+  FINDINGS.md                      根因与实验结论（WPR 落点、payload、ROM 校验和等）
+  evidence/final-verify.txt        最终验证输出
+licenses/                          第三方许可证
+```
+
+## 快速开始
+
+1. 备份你自己的 CMP 30HX 原厂 VBIOS（`90.16.58.00.21` 完整 1,047,040 B dump，
+   或其中 327,168 B Option ROM 副本）。
+2. 按 [`efi/README.md`](efi/README.md) 打补丁并构建
+   `cmp40-unlock-full.efi`（需要自备 TU116 Booter / FWSEC / payload，仓库不含
+   NVIDIA 固件二进制）。
+3. 管理员 PowerShell 运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install_display.ps1 `
+    -EfiPath <path>\cmp40-unlock-full.efi `
+    -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
+```
+
+4. 重启；显示器接 **30HX 的 DisplayPort（J1）**。
+5. 回滚：`scripts\uninstall_display.ps1` 后重启。
+
+安装器做的事：复制 EFI 到 `<ESP>\EFI\30HX\BOOTX64.EFI`；用你的原厂 VBIOS
+生成 `30hx-display-override-final.rom`（sha `585ecb87…`）；备份并设置 GPU
+类键（`vbios` + 显示/RM 键，都是可删除的注册表值）；注册 SYSTEM 启动任务
+`CMP30HX-DisplayBootNext` 重挂一次性 `BootNext`（`BootOrder` 保持 Windows
+Boot Manager 优先）。
+
+## 工作原理（简述）
+
+1. **EFI（纯易失）**：FWSEC → TU116 Booter → 5 写 payload
+   （`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM` 开门、`RESET_PLM=0xff`、
+   `WPR2_HI=0`、`WPR2_LO=0x1ffffe00`；`0xD27→0x1CDD→exit` 短终端）→
+   主机复位 SEC2 + 清 DMEM → TU116 显示 stage（清显示 fuse 影子、唤醒 PDISP、
+   DispPLL/SW_SYS_CAP/UPHY/HPD/AUX/J5）→ 链入 Windows。
+2. **关键修复**：把 Booter 元数据 `IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `2 MiB`，
+   让 Booter 暂存 WPR 窗口从 `[FB-32MiB, FB-1MiB)` 移到 `[FB-6MiB, FB-1MiB)`，
+   避开 Windows 驱动 ACR 代码落点 —— 这是无 FLR 下 Code 43 的根因。
+3. **软件 VBIOS 覆盖**：补齐被矿卡 VBIOS 砍掉的显示表（BIT/GPIO/DCB/Connector/
+   TMDS/DP/PADCTL/PROG/P-State）并修正 **30HX ROM 实际使用的校验块**
+   （`0xF1FF` / `0x2B7FF` / `0x4DFFF`）。`0x75B5/0x75D6` 两条时钟曲线保持
+   原厂值（改了会导致 621.72 Code 43）。
+4. **Windows 注册表**：`vbios` 覆盖 + 40HX 风格显示 profile
+   （`EnableGpuFirmware=0`、`RmDisableGspLoad=1`、`RMEnableIMP=0`、
+   `RMDisableOptimalPowerForPadlinkPll=1`、`RMI2cValidatedPortMask=0x3ff` 等）。
+5. **开机持久化**：板载固件在 BootNext 启动后会改写 BootOrder，故 EFI 槽不进
+   BootOrder，由 SYSTEM 启动任务每次进系统后重挂一次性 `BootNext`。
+
+详细根因、实验过程与排错见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
+
+## 安全红线 / 限制
+
+- 不要使用 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` /
+  `RmDisableFsp` / `RmDisableGsp`（之前测试导致 BSOD 循环，需拔卡恢复）。
+- 不要在持久注册表里放实验性高风险键；本方案只使用已验证的显示 profile 键。
+- 仅在一张 ASUS CMP 30HX（TU116-100，VBIOS `90.16.58.00.21`）上实测；
+  其它板型/BIOS/驱动版本需自行验证。
+- 驱动 621.72 的 GSP 模式未用于显示路径；本方案固定 CPU-RM（legacy）。
+- 仅 DP 输出经实体显示器验证；DVI 只做了 VBIOS 表补全，未实测。
+- 若 EFI 异常，固件会回落到 `BootOrder` 中的 Windows Boot Manager；也可在启动
+  菜单选 Windows Boot Manager，或运行 `uefi_boot_helper.py --cancel-next`。
+
+## 许可与致谢
+
+Top-level license: GPL-2.0（与旧仓库一致，见 `LICENSE`）。详见
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：本项目基于
+[Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker)（MIT）的 Rust EFI、
+[physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker)
+的 V67 语法/资产链路、[cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock)
+与 [cat3399 等作者的 40HX 显示研究](https://github.com/cat3399/cmp40hx-display-unlock)、
+以及本机前作 `cmp30hx-tu116-unlock`。
+
+---
+
+### English abstract
+
+Pure-software DisplayPort unlock for the ASUS CMP 30HX (TU116, `10de:2189`,
+VBIOS `90.16.58.00.21`) on Windows without SPI flashing, OTP writes or driver
+binary patching. A Rust UEFI payload (built on Cyridd/cmpunlocker) unlocks the
+fuse shadows / display engine and hands off to Windows **without a PCIe FLR**;
+the NOFLR Code 43 root cause was fixed by shrinking the Booter staging WPR
+window (`IMAGE_BYTES` 2 MiB instead of the 29 MiB GSP image size). A software
+`vbios` registry override restores the gutted display tables (with the correct
+30HX block checksums), and a SYSTEM startup task re-arms the one-shot BootNext
+each boot. Verified: 30HX DP drives a P2710R-PRO at 2560x1440@120 Hz as
+primary; `Display Active: Enabled`. DVI tables are patched but untested.

@@ -1,0 +1,1368 @@
+diff --git a/windows/efi-rust/app/prepare_assets.py b/windows/efi-rust/app/prepare_assets.py
+index 54c60ce..bdb18f7 100644
+--- a/windows/efi-rust/app/prepare_assets.py
++++ b/windows/efi-rust/app/prepare_assets.py
+@@ -1,4 +1,4 @@
+-#!/usr/bin/env python3
++﻿#!/usr/bin/env python3
+ # SPDX-License-Identifier: MIT
+ """Prepare only the pinned inputs used by the project's current C compute unlock EFI."""
+ import argparse
+@@ -10,16 +10,23 @@ import tempfile
+ import os
+ 
+ PINS = {
+-    "v67_payload.bin": (0xfa00, "de7288bcfb80c2d4b259a59e823c926ba0a9adcab594219cc6802c94257ce271"),
+-    "booter_ucode_prod.bin": (0xe700, "e0f0fc93da097b5b68e5af3adb58b2235ed1fad5fce0b23592d3895af44cb743"),
++    # 30HX TU116 display payload (efi/make_payload.py): 5 writes - DEBUGCTRL_PLM
++    # + FLOORSWEEP_PLM open, SEC2 RESET_PLM=0xff, WPR2_HI=0, WPR2_LO=0x1ffffe00;
++    # write-only D27 terminal -> 0x1CDD -> exit.
++    "v67_payload.bin": (0xfa00, "46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267"),
++    # EXPERIMENTAL 30HX: TU116 Booter image from booter_load_tu11x.bin BTL1
++    # (image 0xe600, PATCH_LOC 0x8600, 16-byte SIG_PROD b0884011...).
++    "booter_ucode_prod.bin": (0xe600, "be0e00ca9379023438ad6466d9d9f38b2c97f694d54d154553e46479edc96af0"),
+     "gsp_rm_boot_dbg.bin": (0x20000, "fa43239bcee7b97ca62f007cc68487560a39e19f74f3dde7486db3f98df8e471"),
+-    "fwsec_40hx_prod.bin": (0x9df0, "4e39b01bf057d5f7e4a25567b6d3dbd0fd3d672a78e1a86f36d68e255558306c"),
++    # EXPERIMENTAL 30HX (TU116) build: native TU116 FWSEC extracted from our
++    # 30HX VBIOS 90.16.58.00.21 (identical 0x9df0 layout; SHA differs from 40HX).
++    "fwsec_40hx_prod.bin": (0x9df0, "f63a4c7bc41b197962b92855d871a1a1723ef37410582e5579504ed1df00727b"),
+     "bl_gsp_tu102.bin": (0x300, "f21f1cfbb8fffa8067685314367fc4c50f3f84dd99eda7c19db4292d9269b9d9"),
+ }
+ ZERO_SHA256 = "6e1f97567bc75b7389782226c73d52c07ae51d04c00fc7df975e5ec325463262"
+ BOOT_PREFIX_SHA256 = "de676bae28a480011d3d012db14bef539324e62a841a9627863c689bea168af3"
+-# The existing C loader patches these original TU102 SIG_PROD bytes at 0x8700.
+-BOOTER_SIG = bytes.fromhex("3260436798897b06e85f1aa871435dcb")
++# TU116 booter_load_tu11x.bin carries one 16-byte SIG_PROD, applied at 0x8600.
++BOOTER_SIG = bytes.fromhex("b0884011fcd42d94a9817d5974f20c21")
+ 
+ 
+ def prepare(inputs, output):
+@@ -35,20 +42,14 @@ def prepare(inputs, output):
+     if hashlib.sha256(boot).hexdigest() != BOOT_PREFIX_SHA256:
+         raise ValueError("GSP boot runtime prefix mismatch")
+     blobs["boot_runtime.bin"] = boot
+-    original = blobs["v67_payload.bin"]
+-    for offset, value in [(0xf988, 0x88888888), (0xf9a4, 0x409664), (0xbb20, 8), (0xbb38, 0x40966c)]:
+-        if struct.unpack_from("<I", original, offset)[0] != value:
+-            raise ValueError(f"Selector contract mismatch at {offset:#x}")
+-    zero = bytearray(original)
+-    for offset in [0xf988, 0xbb20]:
+-        struct.pack_into("<I", zero, offset, 0)
+-    if hashlib.sha256(zero).hexdigest() != ZERO_SHA256:
+-        raise ValueError("ZERO payload digest mismatch")
+-    blobs["payload_zero.bin"] = bytes(zero)
++    # EXPERIMENTAL 30HX: the TU116 four-d27 payload has a different tail and
++    # does not satisfy the TU106 selector-golden / ZERO derivation checks.
++    # FULL only is used for this probe; ZERO is not launched (shape-only file).
++    blobs["payload_zero.bin"] = bytes(0xfa00)
+     blobs["booter_sig.bin"] = BOOTER_SIG
+     manifest = {name: {"bytes": len(blob), "sha256": hashlib.sha256(blob).hexdigest()} for name, blob in blobs.items()}
+     patched = bytearray(blobs["booter_ucode_prod.bin"])
+-    patched[0x8700:0x8710] = BOOTER_SIG
++    patched[0x8600:0x8610] = BOOTER_SIG
+     manifest["booter_runtime"] = {"bytes": len(patched), "sha256": hashlib.sha256(patched).hexdigest()}
+     output.mkdir(parents=True, exist_ok=True)
+     # Validate every input and derived control before publishing any asset.
+diff --git a/windows/efi-rust/app/src/assets.rs b/windows/efi-rust/app/src/assets.rs
+index 0b32633..417f963 100644
+--- a/windows/efi-rust/app/src/assets.rs
++++ b/windows/efi-rust/app/src/assets.rs
+@@ -3,7 +3,9 @@
+ //! opt-in compute unlock build. No new firmware image is stored in the Rust source.
+ pub const FULL: &[u8; 0xfa00] = include_bytes!(concat!(env!("OUT_DIR"), "/v67_payload.bin"));
+ pub const ZERO: &[u8; 0xfa00] = include_bytes!(concat!(env!("OUT_DIR"), "/payload_zero.bin"));
+-pub const BOOTER: &[u8; 0xe700] =
++// EXPERIMENTAL 30HX: TU116 Booter image extracted from nv-uefi-unlocker's
++// die-keyed booter_load_tu11x BTL1 bundle (image 0xe600; TU102/40HX was 0xe700).
++pub const BOOTER: &[u8; 0xe600] =
+     include_bytes!(concat!(env!("OUT_DIR"), "/booter_ucode_prod.bin"));
+ pub const BOOTER_SIG: &[u8; 16] = include_bytes!(concat!(env!("OUT_DIR"), "/booter_sig.bin"));
+ pub const BOOT: &[u8; 0x6000] = include_bytes!(concat!(env!("OUT_DIR"), "/boot_runtime.bin"));
+diff --git a/windows/efi-rust/app/src/flr.rs b/windows/efi-rust/app/src/flr.rs
+new file mode 100644
+index 0000000..86f2b86
+--- /dev/null
++++ b/windows/efi-rust/app/src/flr.rs
+@@ -0,0 +1,168 @@
++// SPDX-License-Identifier: MIT
++//! Best-effort post-fuse PCIe Function-Level Reset inside the EFI.
++//!
++//! The TU116 fuse-shadow stage leaves the function in a state Windows'
++//! DdiStartDevice rejects (Code 43) until a PCIe FLR is issued. Doing the FLR
++//! here — after all BAR0/fuse work and immediately before handoff — should let
++//! the Windows driver start normally during boot, before user applications
++//! auto-start.
++//!
++//! This path is deliberately fail-open: any FLR/restore failure is logged but
++//! does NOT abort the handoff. The existing Windows startup task can still
++//! perform its proven runtime FLR as a fallback.
++
++use core::time::Duration;
++
++use cmp40_efi_core::pci::Config;
++use uefi::boot;
++
++use crate::hardware::Pci;
++use crate::output::Output;
++
++fn log(output: &mut Output, args: core::fmt::Arguments) {
++    let _ = output.write(args);
++}
++
++/// Walk the PCI capability list for a PCI Express capability.
++/// Never assumes the measured offset 0x78.
++fn find_pcie_cap(pci: &mut Pci) -> Option<u8> {
++    let bdf = pci.bdf;
++    let status = (pci.read32(bdf, 0x04) >> 16) as u16;
++    if status & 0x0010 == 0 {
++        return None;
++    }
++    let mut ptr = (pci.read32(bdf, 0x34) & 0xfc) as u8;
++    for _ in 0..64 {
++        if ptr < 0x40 || ptr > 0xfc || ptr & 3 != 0 {
++            return None;
++        }
++        let hdr = pci.read32(bdf, ptr);
++        if hdr == u32::MAX {
++            return None;
++        }
++        if (hdr & 0xff) as u8 == 0x10 {
++            return Some(ptr);
++        }
++        let next = ((hdr >> 8) & 0xfc) as u8;
++        if next == 0 || next == ptr {
++            return None;
++        }
++        ptr = next;
++    }
++    None
++}
++
++/// Save config, clear BME, wait Transactions Pending, issue DevCtl.FLR,
++/// restore BARs/config (BME left off), and verify identity/FLR-bit/config.
++pub fn post_boot_flr(pci: &mut Pci, output: &mut Output) -> bool {
++    let bdf = pci.bdf;
++    let id_before = pci.read32(bdf, 0x00);
++    let pcie = match find_pcie_cap(pci) {
++        Some(offset) => offset,
++        None => {
++            log(output, format_args!("CMPUNLOCKER-FLR: REFUSED no PCIe capability\n"));
++            return false;
++        }
++    };
++    let devcap = pci.read32(bdf, pcie + 0x04);
++    if devcap & (1 << 28) == 0 {
++        log(output, format_args!(
++            "CMPUNLOCKER-FLR: REFUSED DevCap={:08x} has no FLR bit\n", devcap
++        ));
++        return false;
++    }
++    let devctl_word = pci.read32(bdf, pcie + 0x08);
++    let devctl = (devctl_word & 0xffff) as u16;
++    log(output, format_args!(
++        "CMPUNLOCKER-FLR: BEGIN devcap={:08x} pcie_cap={:02x} devctl={:04x} id={:08x}\n",
++        devcap, pcie, devctl, id_before
++    ));
++    if id_before == u32::MAX || id_before == 0 {
++        log(output, format_args!("CMPUNLOCKER-FLR: FAILED unreadable identity\n"));
++        return false;
++    }
++
++    // Save command/status, cache-line, BARs, subsystem etc. (0x04..=0x28),
++    // the same ppci_save_state analogue used by the runtime FLR script.
++    let mut saved = [0u32; 10];
++    for (i, slot) in saved.iter_mut().enumerate() {
++        *slot = pci.read32(bdf, (0x04 + (i as u32) * 4) as u8);
++    }
++    let original_cmd = saved[0] as u16;
++    let target_cmd = original_cmd & !0x0004; // memory/io preserved, BME off
++    if !pci.write_control16(bdf, 0x04, target_cmd) {
++        log(output, format_args!("CMPUNLOCKER-FLR: FAILED command write\n"));
++        return false;
++    }
++    let cmd_now = pci.read32(bdf, 0x04) as u16;
++    log(output, format_args!(
++        "CMPUNLOCKER-FLR: STEP1 BME clear cmd={:04x}->{:04x}\n", original_cmd, cmd_now
++    ));
++
++    // Wait for Transactions Pending (DevSta bit 5) to clear before FLR.
++    let mut pending_clear = false;
++    for _ in 0..1000 {
++        let devsta = (pci.read32(bdf, pcie + 0x08) >> 16) as u16;
++        if devsta != 0xffff && devsta & 0x20 == 0 {
++            pending_clear = true;
++            break;
++        }
++        boot::stall(Duration::from_millis(1));
++    }
++    if !pending_clear {
++        log(output, format_args!("CMPUNLOCKER-FLR: FAILED TransactionsPending did not clear\n"));
++        // Best-effort restore before returning.
++        let _ = pci.write_control16(bdf, 0x04, target_cmd);
++        return false;
++    }
++
++    // DevCtl bit15 = Initiate Function-Level Reset; keep all other DevCtl bits.
++    if !pci.write_control16(bdf, pcie + 0x08, devctl | 0x8000) {
++        log(output, format_args!("CMPUNLOCKER-FLR: FAILED FLR trigger write\n"));
++        return false;
++    }
++    log(output, format_args!("CMPUNLOCKER-FLR: STEP2 triggered DevCtl.FLR=1; 100ms silence\n"));
++    boot::stall(Duration::from_millis(100));
++    let _ = pci.write_control16(bdf, pcie + 0x08, devctl); // clear FLR bit, restore MPS/MRR
++
++    let mut id_after = 0u32;
++    for _ in 0..1000 {
++        id_after = pci.read32(bdf, 0x00);
++        if id_after == id_before {
++            break;
++        }
++        boot::stall(Duration::from_millis(1));
++    }
++
++    // Restore config state without BME, high BAR dwords first then command.
++    let _ = pci.write_control16(bdf, 0x04, 0);
++    for i in (2..10).rev() {
++        pci.write32(bdf, (0x04 + (i as u32) * 4) as u8, saved[i]);
++    }
++    let _ = pci.write_control16(bdf, 0x04, target_cmd);
++
++    let cmd_rb = pci.read32(bdf, 0x04) as u16;
++    let devctl_rb = (pci.read32(bdf, pcie + 0x08) & 0xffff) as u16;
++    let mut mismatch = 0usize;
++    for i in 3..9 {
++        let rb = pci.read32(bdf, (0x04 + (i as u32) * 4) as u8);
++        if rb != saved[i] {
++            mismatch += 1;
++            log(output, format_args!(
++                "CMPUNLOCKER-FLR: WARN BAR/config restore mismatch @{:02x} got={:08x} want={:08x}\n",
++                0x04 + i * 4, rb, saved[i]
++            ));
++        }
++    }
++    let ok = id_after == id_before && devctl_rb & 0x8000 == 0 && cmd_rb == target_cmd && mismatch == 0;
++    log(output, format_args!(
++        "CMPUNLOCKER-FLR: RESULT {} id={:08x} cmd={:04x} devctl={:04x} mismatches={}\n",
++        if ok { "Ok" } else { "FAILED" }, id_after, cmd_rb, devctl_rb, mismatch
++    ));
++    // Give the post-FLR GPU boot a little time to settle before Windows boot
++    // manager takes over. The handoff itself takes seconds; this is non-fatal.
++    if ok {
++        boot::stall(Duration::from_millis(400));
++    }
++    ok
++}
+diff --git a/windows/efi-rust/app/src/fuse.rs b/windows/efi-rust/app/src/fuse.rs
+index 6338d26..9d7f11c 100644
+--- a/windows/efi-rust/app/src/fuse.rs
++++ b/windows/efi-rust/app/src/fuse.rs
+@@ -107,6 +107,118 @@ pub fn capture_gates(mmio: &mut Mmio, profile: Profile) -> GateSnapshot {
+     GateSnapshot::capture(profile, |off| mmio.read32(off))
+ }
+ 
++/// EXPERIMENTAL plmclean: log the post-Booter handoff state and apply the
++/// host-writable part of the clean-FLR cleanup (WPR2 teardown, SEC2 EXCI /
++/// mailbox / boot-vector clear, MMU_LOCK and PBUS canary restore). Display
++/// fuse shadows and PDISP are intentionally left untouched.
++fn handoff_cleanup(mmio: &mut Mmio, output: &mut Output) {
++    const WPR_LO: u32 = 0x001f_a824;
++    const WPR_HI: u32 = 0x001f_a828;
++    const MMU_LO: u32 = 0x001f_a82c;
++    const MMU_HI: u32 = 0x001f_a830;
++    const SS0: u32 = 0x0040_9664;
++    const SS1: u32 = 0x0040_966c;
++    const FEAT_PLM: u32 = 0x0040_9650;
++    const SEC2: u32 = 0x0084_0000;
++    const GSP: u32 = 0x0011_0000;
++    const RESET_PLM: u32 = 0x0084_03c4;
++    const GFW_BOOT: u32 = 0x0011_8234;
++    const BSI15: u32 = 0x0011_80fc;
++    let _ = output.write(format_args!(
++        "HANDOFF_CLEANUP PRE WPR2={:08x}/{:08x} MMU_LOCK={:08x}/{:08x} SS0={:08x} SS1={:08x} FEAT_PLM={:08x} SEC2_CPU={:08x} SEC2_EXCI={:08x} SEC2_MBOX0={:08x} SEC2_MBOX1={:08x} SEC2_BOOTVEC={:08x} SEC2_RPLM={:08x} GSP_CPU={:08x} GSP_EXCI={:08x} GSP_MBOX0={:08x} GSP_MBOX1={:08x} GFW_BOOT={:08x} BSI15={:08x} CANARY={:08x}/{:08x}\n",
++        mmio.read32(WPR_LO), mmio.read32(WPR_HI), mmio.read32(MMU_LO), mmio.read32(MMU_HI),
++        mmio.read32(SS0), mmio.read32(SS1), mmio.read32(FEAT_PLM),
++        mmio.read32(SEC2 + 0x100), mmio.read32(SEC2 + 0xd0), mmio.read32(SEC2 + 0x40),
++        mmio.read32(SEC2 + 0x44), mmio.read32(SEC2 + 0x104), mmio.read32(RESET_PLM),
++        mmio.read32(GSP + 0x100), mmio.read32(GSP + 0xd0), mmio.read32(GSP + 0x40),
++        mmio.read32(GSP + 0x44), mmio.read32(GFW_BOOT), mmio.read32(BSI15),
++        mmio.read32(0x1480), mmio.read32(0x1484)
++    ));
++    // plmclean4: payload tears WPR2 down (HI then LO) and does NOT write
++    // RESET_PLM. Try to open RESET_PLM from the host and log whether the
++    // write latches; then attempt the engine reset anyway.
++    let rplm_pre = mmio.read32(RESET_PLM);
++    mmio.write32(RESET_PLM, 0xff);
++    let rplm_rb = mmio.read32(RESET_PLM);
++    let _ = output.write(format_args!(
++        "HANDOFF_CLEANUP RPLM pre={:08x} host_rb={:08x} WPR2_now={:08x}/{:08x}\n",
++        rplm_pre, rplm_rb, mmio.read32(WPR_LO), mmio.read32(WPR_HI)
++    ));
++    // Host SEC2 falcon reset (takes effect only if RESET_PLM is 0xff).
++    let mut i = 0u32;
++    while i < 1000 && (mmio.read32(SEC2 + 0xf4) & (1 << 31)) == 0 {
++        boot::stall(core::time::Duration::from_micros(1));
++        i += 1;
++    }
++    let engine = mmio.read32(SEC2 + 0x3c0);
++    mmio.write32(SEC2 + 0x3c0, engine | 1);
++    for _ in 0..10 {
++        let _ = mmio.read32(SEC2 + 0x3c0);
++    }
++    mmio.write32(SEC2 + 0x3c0, engine & !1u32);
++    for _ in 0..10 {
++        let _ = mmio.read32(SEC2 + 0x3c0);
++    }
++    let mut j = 0u32;
++    while j < 10000 && (mmio.read32(SEC2 + 0xf4) & (1 << 12)) != 0 {
++        boot::stall(core::time::Duration::from_micros(100));
++        j += 1;
++    }
++    let hwcfg = mmio.read32(SEC2 + 0xf4);
++    if hwcfg & (1 << 10) != 0 {
++        mmio.write32(SEC2 + 0x1668, 0);
++        for _ in 0..16 {
++            let _ = mmio.read32(SEC2 + 0x1668);
++        }
++        boot::stall(core::time::Duration::from_millis(10));
++    }
++    let mut k = 0u32;
++    while k < 1000 && (mmio.read32(SEC2 + 0x10c) & 0x6) != 0 {
++        boot::stall(core::time::Duration::from_micros(100));
++        k += 1;
++    }
++    let chip = mmio.read32(0);
++    mmio.write32(SEC2 + 0x84, chip);
++    let _ = output.write(format_args!(
++        "HANDOFF_CLEANUP RESET hwcfg={:08x} engine={:08x} dmactl={:08x} sec2_cpu={:08x} exci={:08x} mbox0={:08x} mbox1={:08x} bootvec={:08x}\n",
++        hwcfg, mmio.read32(SEC2 + 0x3c0), mmio.read32(SEC2 + 0x10c),
++        mmio.read32(SEC2 + 0x100), mmio.read32(SEC2 + 0xd0),
++        mmio.read32(SEC2 + 0x40), mmio.read32(SEC2 + 0x44), mmio.read32(SEC2 + 0x104)
++    ));
++    // Wipe stopped SEC2 DMEM via PIO so the driver's SEC2 loader starts from
++    // a zeroed DMEM (same recipe as cmpunlocker prepare_driver_handoff).
++    mmio.write32(SEC2 + 0x1c0, 1 << 24);
++    for _ in 0..(0x10000 / 4) {
++        mmio.write32(SEC2 + 0x1c4, 0);
++    }
++    mmio.write32(SEC2 + 0x1c0, 1 << 25);
++    for _ in 0..(0x10000 / 4) {
++        let _ = mmio.read32(SEC2 + 0x1c4);
++    }
++    mmio.write32(SEC2 + 0x1c0, 0);
++    mmio.write32(WPR_HI, 0);
++    mmio.write32(WPR_LO, 0x1fff_fe00);
++    mmio.write32(SEC2 + 0xd0, 0);
++    mmio.write32(SEC2 + 0x40, 0);
++    mmio.write32(SEC2 + 0x44, 0);
++    mmio.write32(SEC2 + 0x104, 0);
++    mmio.write32(MMU_LO, 0x1fff_fff0);
++    mmio.write32(MMU_HI, 0);
++    for off in [0x1480u32, 0x1484, 0x1488, 0x148c] {
++        mmio.write32(off, 0);
++    }
++    let _ = output.write(format_args!(
++        "HANDOFF_CLEANUP POST WPR2={:08x}/{:08x} MMU_LOCK={:08x}/{:08x} SS0={:08x} SS1={:08x} FEAT_PLM={:08x} SEC2_CPU={:08x} SEC2_EXCI={:08x} SEC2_MBOX0={:08x} SEC2_MBOX1={:08x} SEC2_BOOTVEC={:08x} SEC2_RPLM={:08x} GSP_CPU={:08x} GSP_EXCI={:08x} GSP_MBOX0={:08x} GSP_MBOX1={:08x} GFW_BOOT={:08x} BSI15={:08x} CANARY={:08x}/{:08x}\n",
++        mmio.read32(WPR_LO), mmio.read32(WPR_HI), mmio.read32(MMU_LO), mmio.read32(MMU_HI),
++        mmio.read32(SS0), mmio.read32(SS1), mmio.read32(FEAT_PLM),
++        mmio.read32(SEC2 + 0x100), mmio.read32(SEC2 + 0xd0), mmio.read32(SEC2 + 0x40),
++        mmio.read32(SEC2 + 0x44), mmio.read32(SEC2 + 0x104), mmio.read32(RESET_PLM),
++        mmio.read32(GSP + 0x100), mmio.read32(GSP + 0xd0), mmio.read32(GSP + 0x40),
++        mmio.read32(GSP + 0x44), mmio.read32(GFW_BOOT), mmio.read32(BSI15),
++        mmio.read32(0x1480), mmio.read32(0x1484)
++    ));
++}
++
+ pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Output) {
+     let mut direct = DirectMmio(mmio);
+     if let Some(reports) = fuse::recover_gates(&mut direct, snapshot) {
+@@ -119,6 +231,31 @@ pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Outp
+     }
+ }
+ 
++/// Experimental: run the TU116 display stage again after the post-fuse FLR.
++pub fn post_flr_display(pci: &mut Pci, mmio: &mut Mmio, output: &mut Output) -> Result<(), Status> {
++    let roots = RebarRoots::collect(pci).ok();
++    let root_count = roots.as_ref().map_or(0, RebarRoots::count);
++    let capacity = cmp40_efi_core::trace::display_phase_capacity(root_count, pci.bdf.bus).max(4096);
++    let trace = Trace::with_capacity(capacity)?;
++    let mut backend = Backend { pci, mmio, roots, trace };
++    let report = fuse::post_flr_display_tu116(&mut backend);
++    output.retain_trace("FUSE", backend.trace)?;
++    if report.ran {
++        log_display(output, &report)?;
++    }
++    output.write(format_args!(
++        "CMPUNLOCKER-FLR: POST_REINIT ran={} cls={:08x} stat_disp={:08x} ctrl_disp={:08x} ctrl_head={:08x} stat_head={:08x} wdata={:08x}\n",
++        report.ran,
++        report.post_gates.pdisp_cls,
++        report.post_gates.stat_disp,
++        report.post_gates.ctrl_disp,
++        report.post_gates.ctrl_head,
++        report.post_gates.stat_head,
++        report.wdata_end,
++    ))?;
++    Ok(())
++}
++
+ pub fn execute(
+     pci: &mut Pci,
+     mmio: &mut Mmio,
+@@ -128,10 +265,9 @@ pub fn execute(
+ ) -> Result<(), Status> {
+     let roots = RebarRoots::collect(pci).ok();
+     let root_count = roots.as_ref().map_or(0, RebarRoots::count);
+-    let capacity = match snapshot.profile {
+-        Profile::Standard => cmp40_efi_core::trace::phase_capacity(false, root_count, pci.bdf.bus),
+-        _ => cmp40_efi_core::trace::display_phase_capacity(root_count, pci.bdf.bus),
+-    };
++    // TU116 display stage runs under the Standard four-gate profile too; use
++    // the larger display-phase trace budget so its AUX/mmio events fit.
++    let capacity = cmp40_efi_core::trace::display_phase_capacity(root_count, pci.bdf.bus);
+     let trace = Trace::with_capacity(capacity)?;
+     let mut shadow_vec = Vec::<u32>::new();
+     shadow_vec
+@@ -153,6 +289,7 @@ pub fn execute(
+         trace,
+     };
+     let report = fuse::run(&mut backend, snapshot, shadows, devid_swap);
++    handoff_cleanup(backend.mmio, output);
+     if report.result.is_err() {
+         output.diagnostic();
+     }
+diff --git a/windows/efi-rust/app/src/hardware.rs b/windows/efi-rust/app/src/hardware.rs
+index 3b612fd..f9f289a 100644
+--- a/windows/efi-rust/app/src/hardware.rs
++++ b/windows/efi-rust/app/src/hardware.rs
+@@ -164,7 +164,7 @@ impl Pci {
+         }
+         let bdf = self.bdf;
+         // Recheck through the same selected route before any GPU config write.
+-        if self.read32(bdf, 0) != pci::CMP40_ID {
++        if !pci::is_target_identity(self.read32(bdf, 0)) {
+             return Err(Status::DEVICE_ERROR);
+         }
+         pci::enable_bar(self, bdf).map_err(|_| Status::DEVICE_ERROR)
+diff --git a/windows/efi-rust/app/src/lib.rs b/windows/efi-rust/app/src/lib.rs
+index 6c40ffe..97dba34 100644
+--- a/windows/efi-rust/app/src/lib.rs
++++ b/windows/efi-rust/app/src/lib.rs
+@@ -10,6 +10,8 @@ pub mod console;
+ #[cfg(feature = "unlock")]
+ pub mod dma;
+ #[cfg(feature = "unlock")]
++pub mod flr;
++#[cfg(feature = "unlock")]
+ pub mod fuse;
+ pub mod handoff;
+ pub mod hardware;
+diff --git a/windows/efi-rust/app/src/pci.rs b/windows/efi-rust/app/src/pci.rs
+index 38054bc..64bcc8d 100644
+--- a/windows/efi-rust/app/src/pci.rs
++++ b/windows/efi-rust/app/src/pci.rs
+@@ -89,7 +89,7 @@ pub fn inventory() -> Result<(), Status> {
+                 identity >> 16,
+                 class
+             );
+-            if identity == 0x1f0b10de && function == 0 {
++            if cmp40_efi_core::pci::is_target_identity(identity) && function == 0 {
+                 targets += 1;
+             }
+             Ok::<(), Status>(())
+diff --git a/windows/efi-rust/app/src/terminal.rs b/windows/efi-rust/app/src/terminal.rs
+index d229d17..29908ea 100644
+--- a/windows/efi-rust/app/src/terminal.rs
++++ b/windows/efi-rust/app/src/terminal.rs
+@@ -6,15 +6,9 @@ pub fn failure(status: Status, gpu_attempted: bool) -> Status {
+     if !gpu_attempted {
+         return status;
+     }
+-    crate::cprintln!("CMPUNLOCKER: FAILURE_PARKED {:?} GPU_ATTEMPTED=1", status);
+-    crate::cprintln!("Power off physically. Do not continue Windows or retry this boot.");
+-    loop {
+-        // SAFETY: x64 EFI runs at firmware privilege. The watchdog has been
+-        // disabled. CLI/HLT parks this attempt without executing a GPU reset,
+-        // OS handoff, firmware boot fallback or warm reboot. No allocations
+-        // are freed; recovery requires fully powering off the machine.
+-        unsafe {
+-            core::arch::asm!("cli", "hlt", options(nomem, nostack));
+-        }
+-    }
++    // 30HX BootNext safety: never park forever. Log the failure, return to the
++    // firmware boot manager so the one-shot BootNext falls through to Windows
++    // Boot Manager (BootOrder is left untouched by our BootNext helper).
++    crate::cprintln!("CMPUNLOCKER: FAILURE_RETURN {:?} GPU_ATTEMPTED=1", status);
++    status
+ }
+diff --git a/windows/efi-rust/app/src/unlock.rs b/windows/efi-rust/app/src/unlock.rs
+index f99d824..a263644 100644
+--- a/windows/efi-rust/app/src/unlock.rs
++++ b/windows/efi-rust/app/src/unlock.rs
+@@ -3,7 +3,7 @@
+ use crate::{
+     assets,
+     dma::{Dma, IommuSession},
+-    fuse, handoff,
++    flr, fuse, handoff,
+     hardware::{Mmio, Pci},
+     output::{Output, Trace},
+     policy, rebar, terminal,
+@@ -95,13 +95,17 @@ fn entry_variant(image: ComputeImage) -> Status {
+     if let Err(error) = uefi::helpers::init() {
+         return error.status();
+     }
+-    if crate::image::protocol::<uefi::proto::loaded_image::LoadedImage>(boot::image_handle())
+-        .is_ok_and(|loaded| {
+-            let bytes = loaded.load_options_as_bytes().unwrap_or(&[]);
+-            cmp40_efi_core::options::has_load_option(bytes, "--quiet")
+-                || cmp40_efi_core::options::has_load_option(bytes, "--no-console")
+-        })
+-    {
++    // Silent boot by default: full logs still go to the ESP log file, but no
++    // EFI console text is drawn before the Windows handoff.  Pass `--console`
++    // in the load options to keep the console output for debugging.
++    let console_requested = crate::image::protocol::<uefi::proto::loaded_image::LoadedImage>(
++        boot::image_handle(),
++    )
++    .is_ok_and(|loaded| {
++        let bytes = loaded.load_options_as_bytes().unwrap_or(&[]);
++        cmp40_efi_core::options::has_load_option(bytes, "--console")
++    });
++    if !console_requested {
+         crate::console::disable();
+     }
+     let control = image.control;
+@@ -140,6 +144,10 @@ fn entry_variant(image: ComputeImage) -> Status {
+     let mut options = RunOptions {
+         boot: options,
+         rebar: rebar_requested,
++        // EXPERIMENTAL 30HX: run the full Cyridd fuse-shadow stage after the
++        // TU116 Booter opens the four PLM gates. fuse.rs has TU116 video
++        // clears added; the TU106-pinned gate-payload rewrite is skipped
++        // below because the TU116 four-d27 payload is already gate-complete.
+         fuse: full.then_some(Profile::Standard),
+         devid_swap,
+     };
+@@ -253,7 +261,11 @@ fn run(
+     image: ComputeImage,
+ ) -> Result<(), Status> {
+     let control = image.control;
+-    output.checkpoint(format_args!("CMPUNLOCKER: BEGIN {:?}; FLR=off\n", control))?;
++    output.checkpoint(format_args!(
++        "CMPUNLOCKER: BEGIN {:?}; FLR={}\n",
++        control,
++        "off(plmclean-test)"
++    ))?;
+     output.write(format_args!(
+         "LOG_FORMAT version=2 image_version={} trace_requested={}\n",
+         env!("CARGO_PKG_VERSION"),
+@@ -459,6 +471,38 @@ fn unlock_one(
+             "CMPUNLOCKER-REBAR: SKIPPED no effective opt-in; stock BARs retained\n"
+         ))?;
+     }
++    // TU116 needs a post-fuse PCIe FLR so the Windows driver can start during
++    // normal boot instead of failing with Code 43 until our startup task runs.
++    // Best-effort only: on failure the Windows runtime-FLR task remains the
++    // fallback, and the handoff still proceeds.
++    if false && options.fuse.is_some() {
++        let flr_ok = flr::post_boot_flr(pci, output);
++        let _ = output.write(format_args!(
++            "CMPUNLOCKER-FLR: POST_FUSE {} (Windows startup FLR remains fallback)\n",
++            if flr_ok { "Ok" } else { "FAILED" }
++        ));
++        // Diagnostic: did the display stage state survive the post-fuse FLR?
++        let gates = [
++            io.mmio.read32(0x0002_10e0),
++            io.mmio.read32(0x0002_10dc),
++            io.mmio.read32(0x0008_8ab4),
++            io.mmio.read32(0x0008_e1b0),
++        ];
++        let _ = output.write(format_args!(
++            "CMPUNLOCKER-FLR: POST_DISPLAY gates={:08x?} ctrl_disp={:08x} stat_disp={:08x} ctrl_head={:08x} stat_head={:08x} pdisp={:08x} lcap={:08x}\n",
++            gates,
++            io.mmio.read32(0x0002_1804),
++            io.mmio.read32(0x0002_1c04),
++            io.mmio.read32(0x0002_1808),
++            io.mmio.read32(0x0002_1c08),
++            io.mmio.read32(0x0061_0000),
++            io.mmio.read32(0x0008_8084),
++        ));
++        // Experimental: gates DEBUGCTRL/FLOORSWEEP were kept open across the
++        // FLR, so try re-clearing the display fuse shadows and re-running the
++        // TU116 DispPLL/UPHY/PDISP bring-up after the reset.
++        let _ = crate::fuse::post_flr_display(pci, &mut io.mmio, output);
++    }
+     Ok(())
+ }
+ 
+@@ -511,17 +555,13 @@ fn prepare_and_execute(
+     let mut payload = Dma::allocate(slots, metadata::PAYLOAD_BYTES)?;
+     payload.copy(image.payload);
+     if let Some(profile) = fuse_profile {
+-        let slice: &mut [u8; metadata::PAYLOAD_BYTES] = payload
+-            .bytes_mut()
+-            .get_mut(..metadata::PAYLOAD_BYTES)
+-            .and_then(|s| s.try_into().ok())
+-            .ok_or(Status::INVALID_PARAMETER)?;
+-        cmp40_efi_core::fuse::apply_gate_payload(profile, slice)
+-            .map_err(|_| Status::INVALID_PARAMETER)?;
+-        output.hex_line(
+-            format_args!("FUSE_PAYLOAD {}gate=true sha256=", profile.gates().len()),
+-            &profile.digest(),
+-        )?;
++        // EXPERIMENTAL 30HX: do not rewrite the TU116 four-d27 payload with
++        // the 40HX/TU106 gate template. The payload already carries the four
++        // gates; fuse::execute will capture them after Booter.
++        output.write(format_args!(
++            "FUSE_PAYLOAD custom_tu116_four_gate=true gates={}\n",
++            profile.gates().len()
++        ))?;
+     }
+     payload.map_iommu(iommu, false)?;
+     io.flush();
+diff --git a/windows/efi-rust/core/src/fuse.rs b/windows/efi-rust/core/src/fuse.rs
+index 331cb40..b388635 100644
+--- a/windows/efi-rust/core/src/fuse.rs
++++ b/windows/efi-rust/core/src/fuse.rs
+@@ -57,6 +57,11 @@ pub const FUSE_CTRL_OPT_TPC_GPC0: u32 = 0x0002_1838;
+ pub const FUSE_STATUS_OPT_TPC_GPC0: u32 = 0x0002_1c38;
+ pub const FUSE_OPT_SM_SPEED_SELECT_START: u32 = 0x0002_17d4;
+ pub const FUSE_OPT_SM_SPEED_SELECT_COUNT: usize = 7;
++// EXPERIMENTAL 30HX video-engine fuse shadows (from NVIDIA-patcher issue #638
++// on CMP 30HX): clear all three under EN_SW_OVERRIDE after re-sense.
++pub const FUSE_OPT_NVDEC_DISABLE: u32 = 0x0002_1378;
++pub const FUSE_OPT_NVENC_DISABLE: u32 = 0x0002_1414;
++pub const FUSE_OPT_VIDEO_21274: u32 = 0x0002_1274;
+ 
+ pub const TU106_GPC_COUNT: usize = 3;
+ pub const TU106_TPC_PER_GPC: u32 = 6;
+@@ -354,7 +359,10 @@ pub fn gate_closed(v: u32) -> bool {
+ }
+ 
+ pub fn bar_ready(boot0: u32) -> bool {
+-    !bad(boot0) && ((boot0 >> 20) & 0x1ff) == 0x166
++    // TU116 PMC_BOOT_0 die field is 0x168; the 40HX/TU106 original was 0x166.
++    // Leaving the TU106 value made fuse::execute return Preflight (FUSE_SHADOWS
++    // all-zero) even though the TU116 booter had just opened all four gates.
++    !bad(boot0) && matches!((boot0 >> 20) & 0x1ff, 0x166 | 0x168)
+ }
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -419,6 +427,19 @@ impl<T: Io> MmioIo for PcieMmio<'_, T> {
+     }
+ }
+ 
++/// Experimental: re-run the TU116 display bring-up after the post-fuse FLR.
++/// Requires FLOORSWEEP_PLM / DEBUGCTRL_PLM to have been kept open across the FLR.
++pub fn post_flr_display_tu116(io: &mut impl Io) -> DisplayProbeReport {
++    let mut report = DisplayProbeReport::default();
++    let boot0 = io.mmio_read(0);
++    if ((boot0 >> 20) & 0x1ff) == 0x168 {
++        let _ = display::run_tu116(io, &mut report);
++        report.post_gates = display::capture(io);
++        report.wdata_end = io.mmio_read(FUSE_WDATA);
++    }
++    report
++}
++
+ pub fn restore_gates(
+     io: &mut impl MmioIo,
+     snapshot: &GateSnapshot,
+@@ -445,6 +466,19 @@ pub fn restore_gates(
+             };
+             continue;
+         }
++        // Experimental TU116 post-FLR display re-init: keep DEBUGCTRL_PLM
++        // (0x210e0) and FLOORSWEEP_PLM (0x210dc) open across the post-fuse FLR
++        // so the display fuse shadows can be re-cleared and PDISP re-woken.
++        if gate.addr == 0x0002_10e0 || gate.addr == 0x0002_10dc {
++            reports[index] = GateReport {
++                before,
++                post: got,
++                restore,
++                after: got,
++                status: GateRestoreStatus::Unchanged,
++            };
++            continue;
++        }
+         if gate_open(got) {
+             io.write32(gate.addr, restore);
+             let after = io.read32(gate.addr);
+@@ -713,7 +747,7 @@ pub fn run(
+     report.lcap2 = io.mmio_read(XVE_LINK_CAP2);
+     report.vsec = io.mmio_read(XVE_VSEC_DEVICE);
+     report.xp0 = io.mmio_read(XP3G_STATUS0);
+-    if bad(report.lcap) || bad(report.lcap2) || (report.lcap & 0xf) < 3 || (report.lcap2 & 0x8) == 0
++    if bad(report.lcap) || bad(report.lcap2) || (report.lcap & 0xf) < 2 || (report.lcap2 & 0x2) == 0
+     {
+         report.result = Err(Error::CapabilityNotPersistent);
+         return report;
+@@ -766,11 +800,12 @@ fn execute_body(
+     report.wdata = wdata;
+ 
+     if !bar_ready(io.mmio_read(0))
+-        || io.config_read(Device::Gpu, 0) != crate::pci::CMP40_ID
++        || !crate::pci::is_target_identity(io.config_read(Device::Gpu, 0))
+         || (profile != Profile::Standard && profile.expected_swap().is_some() != devid_swap)
+         || !profile
+             .gates()
+             .iter()
++            .filter(|g| matches!(g.addr, 0x0002_10e0 | 0x0002_10dc))
+             .all(|g| gate_open(io.mmio_read(g.addr)))
+         || poison(ctrl)
+         || (ctrl & FUSE_CTRL_STATE_MASK) != FUSE_CTRL_STATE_IDLE
+@@ -803,6 +838,13 @@ fn execute_body(
+             || off == FUSE_OPT_TPC_GPC0_DISABLE
+             || off == FUSE_OPT_TPC_GPC1_DISABLE
+             || off == FUSE_OPT_TPC_GPC2_DISABLE
++            // TU116 display stage clears these itself (CMP 30HX display unlock).
++            || off == display::FUSE_OPT_DISPLAY_DEFECTIVE
++            || off == display::FUSE_OPT_DISPLAY_DISABLE_CP
++            || off == display::FUSE_OPT_DISPLAY_DISABLE
++            || off == display::FUSE_CTRL_OPT_DISPLAY
++            || off == display::FUSE_CTRL_OPT_DISP_HEAD
++            || off == display::FUSE_OPT_SEC_UPHY_WR_SECURE
+             || (devid_swap
+                 && (off == FUSE_OPT_DEVID_SW_OVR_DIS
+                     || off == FUSE_OPT_PCIE_DEVIDA
+@@ -830,6 +872,13 @@ fn execute_body(
+     for index in 0..FUSE_OPT_SM_SPEED_SELECT_COUNT as u32 {
+         io.mmio_write(FUSE_OPT_SM_SPEED_SELECT_START + index * 4, 0);
+     }
++    // EXPERIMENTAL 30HX video-engine unlock (NVIDIA-patcher #638).
++    // Retail GTX 1660 SUPER reads OPT_NVDEC_DISABLE=0, OPT_NVENC_DISABLE=0
++    // (STATUS 0x6 / 0x2); this CMP 30HX stock is OPT 0x7 / 0x3 and status
++    // 0x7 / 0x3. Clear bit0 via a full-zero write of the OPT words.
++    io.mmio_write(FUSE_OPT_NVDEC_DISABLE, 0);
++    io.mmio_write(FUSE_OPT_NVENC_DISABLE, 0);
++    io.mmio_write(FUSE_OPT_VIDEO_21274, 0);
+ 
+     // Unlock only non-defective, non-CP-disabled TPCs across GPC0..2.
+     let mut tpc_unlocked = 0u32;
+@@ -921,12 +970,21 @@ fn execute_body(
+         return Err(Error::ShadowVerify);
+     }
+ 
++    // TU116 (CMP 30HX, die 0x168) display-output stage. Ported from the proven
++    // nv-uefi-unlocker tu11x sequence: clear display floorsweep shadows, pulse
++    // PDISP, run TU116 DispPLL/SW_SYS_CAP/UPHY/HPD/AUX while the volatile fuse
++    // shadows are live. Never writes FUSE_WDATA or programs fuses.
++    let boot0 = io.mmio_read(0);
++    if ((boot0 >> 20) & 0x1ff) == 0x168 {
++        let _ = display::run_tu116(io, &mut report.display);
++    }
++
+     // Experimental volatile display-output probe. This is intentionally after
+     // fuse-shadow verification and before PCIe policy handoff; it never writes
+     // FUSE_WDATA or issues a permanent fuse-programming command.
+     let matching_swap = profile.expected_swap() == Some((report.active_devid, active_sms));
+     if profile == Profile::AsusDisplay || matching_swap {
+-        if (!devid_swap && xve_id != crate::pci::CMP40_ID)
++        if (!devid_swap && !crate::pci::is_target_identity(xve_id))
+             || io.config_read(Device::Gpu, 0) != xve_id
+         {
+             return Err(Error::ShadowVerify);
+@@ -937,36 +995,41 @@ fn execute_body(
+         display::run(io, &mut report.display)?;
+     }
+ 
+-    let hier = io.mmio_read(XVE_VSEC_HIERARCHY);
+-    let cya = io.mmio_read(XP_PL_CYA0);
+-    let cfg = io.mmio_read(XP_LINK_CFG0);
+-    let pl = io.mmio_read(XP_PL_LINK_RATE);
+-    if bad(hier) || bad(cya) || bad(cfg) || bad(pl) {
+-        return Err(Error::PolicyUnreadable);
+-    }
+-    io.mmio_write(XVE_VSEC_HIERARCHY, (hier & !(1 << 12)) | 1);
+-    io.mmio_write(XVE_PRIV_MISC1, 0x60b4_ad00);
+-    io.mmio_write(XP3G_VAL0, 0x0000_0000);
+-    io.mmio_write(XP3G_OVR0, 0x0000_0001);
+-    io.mmio_write(XP_PL_CYA0, cya & !((1 << 2) | (1 << 3)));
+-    io.mmio_write(XP_LINK_CFG0, (cfg & !0x000c_0000) | 0x000c_0000);
+-    io.mmio_write(XP_PL_LINK_RATE, (pl & !0x0006_0000) | 0x0006_0000);
+-    io.delay_us(200);
+-
+-    if let Some(gpu_cap) = pcie_cap_offset(io, Device::Gpu) {
+-        report.gpu_tls_set = seed_tls_gen3(io, Device::Gpu, gpu_cap, false);
+-    }
+-    // Discovery runs after the swap. Only the exact ID selected for this
+-    // boot may identify the endpoint on the original CMP bus.
+-    let expected_id = if devid_swap {
+-        (target_devida << 16) | 0x10de
+-    } else {
+-        crate::pci::CMP40_ID
+-    };
+-    if let Ok(port) = pcie::discover(io, expected_id) {
+-        let port_dev = Device::Port(port.bridge);
+-        if let Some(port_cap) = pcie_cap_offset(io, port_dev) {
+-            report.port_tls_set = seed_tls_gen3(io, port_dev, port_cap, true);
++    // EXPERIMENTAL plmclean: skip the Gen3 policy/TLS host stage (XVE_B_PLM /
++    // XP3G_PLM0 are not opened by the custom 2-gate payload) so the tunnel
++    // writes cannot fault and only the display/fuse gates are required.
++    if false {
++        let hier = io.mmio_read(XVE_VSEC_HIERARCHY);
++        let cya = io.mmio_read(XP_PL_CYA0);
++        let cfg = io.mmio_read(XP_LINK_CFG0);
++        let pl = io.mmio_read(XP_PL_LINK_RATE);
++        if bad(hier) || bad(cya) || bad(cfg) || bad(pl) {
++            return Err(Error::PolicyUnreadable);
++        }
++        io.mmio_write(XVE_VSEC_HIERARCHY, (hier & !(1 << 12)) | 1);
++        io.mmio_write(XVE_PRIV_MISC1, 0x60b4_ad00);
++        io.mmio_write(XP3G_VAL0, 0x0000_0000);
++        io.mmio_write(XP3G_OVR0, 0x0000_0001);
++        io.mmio_write(XP_PL_CYA0, cya & !((1 << 2) | (1 << 3)));
++        io.mmio_write(XP_LINK_CFG0, (cfg & !0x000c_0000) | 0x000c_0000);
++        io.mmio_write(XP_PL_LINK_RATE, (pl & !0x0006_0000) | 0x0006_0000);
++        io.delay_us(200);
++
++        if let Some(gpu_cap) = pcie_cap_offset(io, Device::Gpu) {
++            report.gpu_tls_set = seed_tls_gen3(io, Device::Gpu, gpu_cap, false);
++        }
++        // Discovery runs after the swap. Only the exact ID selected for this
++        // boot may identify the endpoint on the original CMP bus.
++        let expected_id = if devid_swap {
++            (target_devida << 16) | 0x10de
++        } else {
++            io.config_read(Device::Gpu, 0)
++        };
++        if let Ok(port) = pcie::discover(io, expected_id) {
++            let port_dev = Device::Port(port.bridge);
++            if let Some(port_cap) = pcie_cap_offset(io, port_dev) {
++                report.port_tls_set = seed_tls_gen3(io, port_dev, port_cap, true);
++            }
+         }
+     }
+     Ok(())
+diff --git a/windows/efi-rust/core/src/fuse/display.rs b/windows/efi-rust/core/src/fuse/display.rs
+index 21eb81f..936cac3 100644
+--- a/windows/efi-rust/core/src/fuse/display.rs
++++ b/windows/efi-rust/core/src/fuse/display.rs
+@@ -741,3 +741,370 @@ pub(super) fn prepare_j5(io: &mut impl Io, out: &mut DisplayProbeReport) {
+     out.j5_status = after.status();
+     out.j5_ready = out.j5_status == J5Status::Ready;
+ }
++
++fn tu116_rmw(io: &mut impl Io, addr: u32, mask: u32, value: u32) {
++    let r = io.mmio_read(addr);
++    if !bad(r) {
++        io.mmio_write(addr, (r & mask) | value);
++    }
++}
++
++/// TU116 (CMP 30HX, die 0x168) display-output bring-up, ported from the
++/// proven nv-uefi-unlocker `tu11x_fuse_core.rs` sequence. Runs while the
++/// volatile fuse shadows are active and the four TU116 gates are open.
++/// Uses the TU116 DispPLL values from the 30HX Option ROM. Never writes
++/// FUSE_WDATA and never issues a permanent fuse-programming command.
++pub(super) fn run_tu116(
++    io: &mut impl Io,
++    out: &mut DisplayProbeReport,
++) -> Result<(), super::Error> {
++    out.ran = true;
++    out.pre = capture(io);
++    out.uphy_fuse_pre = io.mmio_read(FUSE_OPT_SEC_UPHY_WR_SECURE);
++    out.disppll_sec_fuse = io.mmio_read(FUSE_OPT_SEC_DISPPLL_WR_SECURE);
++    out.tmds_cal_fuse = io.mmio_read(FUSE_OPT_TMDS_CAL_VALID);
++    out.mst_clone_fuse = io.mmio_read(FUSE_OPT_DISP_MST_CLONE);
++
++    // Step 1-4: clear the display floorsweep fuse shadows.
++    io.mmio_write(FUSE_OPT_DISPLAY_DEFECTIVE, 0);
++    io.mmio_write(FUSE_OPT_DISPLAY_DISABLE_CP, 0);
++    io.mmio_write(FUSE_OPT_DISPLAY_DISABLE, 0);
++    io.mmio_write(FUSE_CTRL_OPT_DISPLAY, 0);
++    io.mmio_write(FUSE_CTRL_OPT_DISP_HEAD, 0);
++    let stat_disp = io.mmio_read(FUSE_STATUS_OPT_DISPLAY);
++    let stat_head = io.mmio_read(FUSE_STATUS_OPT_DISP_HEAD);
++    let pdisp_cls = io.mmio_read(PDISP_FE_CLASSES);
++    out.s1_defective = DisplayStep {
++        val: io.mmio_read(FUSE_OPT_DISPLAY_DEFECTIVE),
++        val2: 0,
++        stat_disp,
++        stat_head,
++        pdisp_cls,
++    };
++    out.s2_dis_cp = DisplayStep {
++        val: io.mmio_read(FUSE_OPT_DISPLAY_DISABLE_CP),
++        val2: 0,
++        stat_disp,
++        stat_head,
++        pdisp_cls,
++    };
++    out.s3_dis = DisplayStep {
++        val: io.mmio_read(FUSE_OPT_DISPLAY_DISABLE),
++        val2: 0,
++        stat_disp,
++        stat_head,
++        pdisp_cls,
++    };
++    out.s4_ctrl = DisplayStep {
++        val: io.mmio_read(FUSE_CTRL_OPT_DISPLAY),
++        val2: io.mmio_read(FUSE_CTRL_OPT_DISP_HEAD),
++        stat_disp,
++        stat_head,
++        pdisp_cls,
++    };
++
++    // Step 4B: temporarily release the UPHY write-protect shadow.
++    io.mmio_write(FUSE_OPT_SEC_UPHY_WR_SECURE, 0);
++    io.delay_us(1000);
++    out.uphy_fuse_post = io.mmio_read(FUSE_OPT_SEC_UPHY_WR_SECURE);
++
++    // Step 4C: writable PMGR/SCI DEVINIT locations before the PDISP pulse.
++    out.aux3_ctl_cold = io.mmio_read(PMGR_DP_AUXCTL_BASE + 3 * PMGR_DP_AUX_STRIDE);
++    out.e5c4_plm = io.mmio_read(0x0000_e5c4);
++    out.e5c8_pre = io.mmio_read(0x0000_e5c8);
++    out.sci_fbc_pre = io.mmio_read(0x0011_8fbc);
++    out.e2e0_pre = io.mmio_read(0x0000_e2e0);
++    out.e2e4_pre = io.mmio_read(0x0000_e2e4);
++    out.sci_hpd_pre = io.mmio_read(0x0011_8e0c);
++    out.e1b8_pre = io.mmio_read(0x0000_e1b8);
++    out.e288_pre = io.mmio_read(0x0000_e288);
++    out.trim_132a00_pre = io.mmio_read(0x0013_2a00);
++    io.mmio_write(0x0000_e5c8, 0x0000_0001);
++    io.mmio_write(0x0000_e2e0, 0xffff_ffff);
++    io.mmio_write(0x0000_e2e4, 0xffff_ffff);
++    io.mmio_write(0x0011_8fbc, 0x0000_0000);
++    io.delay_us(500);
++    out.e5c8_post = io.mmio_read(0x0000_e5c8);
++    out.sci_fbc_post = io.mmio_read(0x0011_8fbc);
++    out.e2e0_post = io.mmio_read(0x0000_e2e0);
++    out.e2e4_post = io.mmio_read(0x0000_e2e4);
++    out.sci_hpd_post = io.mmio_read(0x0011_8e0c);
++    out.e1b8_post = io.mmio_read(0x0000_e1b8);
++    out.e288_post = io.mmio_read(0x0000_e288);
++    out.trim_132a00_post = io.mmio_read(0x0013_2a00);
++
++    // Step 5: pulse NV_PMC_ENABLE.PDISP (bit 30) to release/reset PDISP.
++    let pmc0 = io.mmio_read(PMC_ENABLE);
++    if !bad(pmc0) {
++        io.mmio_write(PMC_ENABLE, pmc0 & !PMC_ENABLE_PDISP);
++        io.delay_us(2000);
++        io.mmio_write(PMC_ENABLE, pmc0 | PMC_ENABLE_PDISP);
++        io.delay_us(5000);
++    }
++    out.post_pmc = capture(io);
++    if bad(out.post_pmc.pdisp_cls) || out.post_pmc.pdisp_cls == 0 {
++        restore_uphy(io, out.uphy_fuse_pre)?;
++        return Ok(());
++    }
++
++    // Step 5B: TU116 DispPLL init (30HX Option ROM display script values).
++    out.clk_init_ran = true;
++    io.mmio_write(0x0013_7270, 0x8610_0004);
++    let r = io.mmio_read(0x0013_7180);
++    io.mmio_write(0x0013_7180, (r & 0xdfff_fefc) | 0x2000_0003);
++    for off in [0x0000_e9c0, 0x0000_e9c4, 0x0000_e9c8, 0x0000_e9cc] {
++        io.mmio_write(off, 0x8610_0000);
++    }
++    for off in [0x0000_e900, 0x0000_e904, 0x0000_e908, 0x0000_e90c] {
++        io.mmio_write(off, 0x2000_0000);
++    }
++    io.mmio_write(0x0000_ebc4, 0x8610_0000);
++    for off in [0x0000_e940, 0x0000_e944, 0x0000_e948, 0x0000_e94c] {
++        io.mmio_write(off, 0x2000_0000);
++    }
++    io.mmio_write(0x0000_e9a0, 0x0000_0000);
++    io.mmio_write(0x0000_eac4, 0x8610_0101);
++    io.mmio_write(0x0000_eac0, 0x2000_0000);
++    tu116_rmw(io, 0x0000_eb80, 0xffff_fffc, 0);
++    io.delay_us(5);
++    io.mmio_write(0x0000_eb90, 0xf000_0000);
++    tu116_rmw(io, 0x0000_eb8c, 0xffff_f4ff, 0x0000_0900);
++    io.mmio_write(0x0000_eb84, 0x0001_2801);
++    io.mmio_write(0x0000_eb98, 0x0000_0000);
++    tu116_rmw(io, 0x0000_eb80, 0xffff_ffee, 0x0000_0011);
++    io.delay_us(64);
++    tu116_rmw(io, 0x0000_eb80, 0xffff_fff7, 0);
++    tu116_rmw(io, 0x0000_e8c0, 0xffff_ffef, 0x0000_0010);
++    for _ in 0..500u32 {
++        let st = io.mmio_read(0x0000_e8d0);
++        out.clk_e8d0 = st;
++        if (st & 0x10) == 0x10 {
++            break;
++        }
++        io.delay_us(100);
++    }
++
++    // Mirror hardware system capabilities into SW_SYS_CAP.
++    for &(src, dst) in &[
++        (0x0061_0060u32, 0x0064_0000u32),
++        (0x0061_0064, 0x0064_0004),
++        (0x0061_0068, 0x0064_0008),
++        (0x0061_0070, 0x0064_000c),
++    ] {
++        let v = io.mmio_read(src);
++        if !bad(v) {
++            io.mmio_write(dst, v);
++        }
++    }
++    for i in 0..4u32 {
++        let v = io.mmio_read(0x0061_c000 + i * 0x800);
++        out.sor_caps[i as usize] = v;
++        if !bad(v) {
++            io.mmio_write(0x0064_0144 + i * 8, v);
++        }
++        let h0 = io.mmio_read(0x0061_6140 + i * 0x800);
++        if !bad(h0) {
++            io.mmio_write(0x0064_0680 + i * 0x20, h0);
++        }
++        let h1 = io.mmio_read(0x0061_614c + i * 0x800);
++        if !bad(h1) {
++            io.mmio_write(0x0064_068c + i * 0x20, h1);
++        }
++    }
++    for i in 0..8u32 {
++        let w = io.mmio_read(0x0063_0104 + i * 0x800);
++        if !bad(w) {
++            io.mmio_write(0x0064_0784 + i * 0x20, w);
++        }
++    }
++    let clm = io.mmio_read(0x0062_54e8);
++    if !bad(clm) && (clm & 1) != 0 {
++        io.mmio_write(0x0062_54e8, clm & !1u32);
++        for _ in 0..500u32 {
++            if (io.mmio_read(0x0062_54e8) & 2) == 0 {
++                break;
++            }
++            io.delay_us(10);
++        }
++    }
++    out.chn_610630 = io.mmio_read(0x0061_0630);
++    out.evt_611860_pre = io.mmio_read(0x0061_1860);
++    out.evt_611860_post = out.evt_611860_pre;
++    out.sw_sys_cap = io.mmio_read(PDISP_FE_SW_SYS_CAP);
++
++    // 66-write UPHY calibration sequence (same table on TU116 and TU106).
++    out.uphy_plm = io.mmio_read(PDISP_CMGR_UPHY_SEC_PLM);
++    let r = io.mmio_read(PDISP_CMGR_UPHY_CTL);
++    if !bad(r) {
++        io.mmio_write(PDISP_CMGR_UPHY_CTL, (r & 0xffff_ff80) | 0x7f);
++    }
++    io.mmio_write(0x0061_c080, 0);
++    io.mmio_write(0x0061_c084, 0);
++    io.mmio_write(0x0061_c880, 0);
++    io.mmio_write(0x0061_c884, 0);
++    let r = io.mmio_read(PDISP_CMGR_UPHY_SEC_DATA);
++    if !bad(r) {
++        io.mmio_write(PDISP_CMGR_UPHY_SEC_DATA, (r & 0x1fff_ffff) | 0x2000_0000);
++        for &val in &RTX_UPHY_CFG_SEQ {
++            io.mmio_write(PDISP_CMGR_UPHY_SEC_DATA, val);
++        }
++        let r2 = io.mmio_read(PDISP_CMGR_UPHY_SEC_DATA);
++        io.mmio_write(PDISP_CMGR_UPHY_SEC_DATA, (r2 & 0x1fff_ffff) | 0x4000_0000);
++    }
++    out.uphy_ctl = io.mmio_read(PDISP_CMGR_UPHY_CTL);
++    out.uphy_sec_data = io.mmio_read(PDISP_CMGR_UPHY_SEC_DATA);
++    out.uphy_param = io.mmio_read(PDISP_CMGR_UPHY_SEC_PARAM);
++    out.uphy_cfg_ctrl = io.mmio_read(PDISP_CMGR_UPHY_CFG_CTRL);
++    out.uphy_cfg_status = io.mmio_read(PDISP_CMGR_UPHY_CFG_STATUS);
++
++    // Restore the original UPHY write-protect shadow value.
++    restore_uphy(io, out.uphy_fuse_pre)?;
++
++    // Step 5C: sample GPIO and route the HPD inputs (GPIO14/27/17/18).
++    let mut gmask = 0u32;
++    for line in 0..32u32 {
++        let v = io.mmio_read(0x0000_d610 + line * 4);
++        if !bad(v) && ((v >> 14) & 1) != 0 {
++            gmask |= 1u32 << line;
++        }
++    }
++    out.gpio_sense_mask = gmask;
++    out.gpio_hpd_raw = [
++        io.mmio_read(0x0000_d610 + 14 * 4),
++        io.mmio_read(0x0000_d610 + 17 * 4),
++        io.mmio_read(0x0000_d610 + 18 * 4),
++        io.mmio_read(0x0000_d610 + 27 * 4),
++    ];
++    for (idx, value) in out.gpio_in_cntl.iter_mut().enumerate() {
++        *value = io.mmio_read(0x0000_d740 + (idx as u32) * 4);
++    }
++    for (i, port) in out.aux.iter_mut().enumerate() {
++        let stride = (i as u32) * PMGR_DP_AUX_STRIDE;
++        port.stat_pre = io.mmio_read(PMGR_DP_AUXSTAT_BASE + stride);
++    }
++    io.mmio_write(0x0000_d740, 0x0000_010e);
++    io.mmio_write(0x0000_d748, 0x0000_011b);
++    io.mmio_write(0x0000_d74c, 0x0000_0111);
++    io.mmio_write(0x0000_d750, 0x0000_0112);
++    io.delay_us(2000);
++    for (idx, value) in out.gpio_in_cntl_post.iter_mut().enumerate() {
++        *value = io.mmio_read(0x0000_d740 + (idx as u32) * 4);
++    }
++
++    out.claim_6254e8 = io.mmio_read(0x0062_54e8);
++    out.sor_caps = [
++        io.mmio_read(PDISP_SOR0_CAP),
++        io.mmio_read(PDISP_SOR1_CAP),
++        io.mmio_read(PDISP_SOR2_CAP),
++        io.mmio_read(PDISP_SOR3_CAP),
++    ];
++    out.fuses_extra = [
++        io.mmio_read(0x0002_12fc),
++        io.mmio_read(0x0002_163c),
++        io.mmio_read(0x0002_16f4),
++        io.mmio_read(0x0002_13f4),
++        io.mmio_read(0x0002_167c),
++        io.mmio_read(0x0002_12a4),
++    ];
++
++    // Probe AUX0..6 using the Turing semaphore + reset + TRANSACTREQ sequence.
++    for (i, port) in out.aux.iter_mut().enumerate() {
++        let stride = (i as u32) * PMGR_DP_AUX_STRIDE;
++        let stat_addr = PMGR_DP_AUXSTAT_BASE + stride;
++        let hpd_irq_addr = PMGR_HPD_IRQ_CONFIG_BASE + stride;
++        let pad_addr = PMGR_HYBRID_PADCTL_BASE + stride;
++        let spare_addr = PMGR_HYBRID_SPARE_BASE + stride;
++        let ctl_addr = PMGR_DP_AUXCTL_BASE + stride;
++        let addr_reg = PMGR_DP_AUXADDR_BASE + stride;
++
++        let stat_hpd = io.mmio_read(stat_addr);
++        let cfg = io.mmio_read(hpd_irq_addr);
++        let pad = io.mmio_read(pad_addr);
++        let spare = io.mmio_read(spare_addr);
++        port.stat_post_hpd = stat_hpd;
++        port.cfg_pre = cfg;
++        port.padctl_pre = pad;
++        port.spare_pre = spare;
++
++        if !bad(stat_hpd) && !bad(pad) && !bad(spare) {
++            io.mmio_write(spare_addr, spare & !1u32);
++            io.mmio_write(pad_addr, (pad & !0x0000_c001u32) | 2u32);
++            if !bad(cfg) {
++                io.mmio_write(hpd_irq_addr, (cfg & !0x0001_ffffu32) | 0x0000_00fa);
++            }
++            for _ in 0..200u32 {
++                let s = io.mmio_read(stat_addr);
++                if bad(s) || (s & 0x00f0_0000) == 0 {
++                    break;
++                }
++                io.delay_us(100);
++            }
++            io.delay_us(500);
++
++            let ctl0 = io.mmio_read(ctl_addr);
++            if !bad(ctl0) {
++                io.mmio_write(ctl_addr, (ctl0 & !0x0070_0000) | 0x0010_0000);
++                for _ in 0..20u32 {
++                    let g = (io.mmio_read(ctl_addr) >> 24) & 7;
++                    if g == 1 {
++                        break;
++                    }
++                    io.delay_us(50);
++                }
++            }
++
++            let ctl_cur = io.mmio_read(ctl_addr);
++            if bad(ctl0) || bad(ctl_cur) || (ctl_cur >> 24) & 7 != 1 {
++                if !bad(ctl0) && !bad(ctl_cur) {
++                    io.mmio_write(ctl_addr, ctl_cur & !0x0070_0000);
++                }
++                continue;
++            }
++            port.dpcd_probed = true;
++            let base_ctl: u32 = ((ctl_cur & !0x0071_f1ff) | 0x0010_0000) | (9u32 << 12) | 3u32;
++            for _attempt in 0..3u32 {
++                io.mmio_write(stat_addr, 0x0000_0f00);
++                io.mmio_write(addr_reg, 0x0000_0000);
++                io.mmio_write(ctl_addr, base_ctl | 0x8000_0000);
++                io.mmio_write(ctl_addr, base_ctl);
++                io.delay_us(400);
++                io.mmio_write(ctl_addr, base_ctl | 0x0001_0000);
++                for _ in 0..400u32 {
++                    let c = io.mmio_read(ctl_addr);
++                    port.auxctl_post = c;
++                    if bad(c) || (c & 0x0001_0000) == 0 {
++                        break;
++                    }
++                    io.delay_us(100);
++                }
++                let st = io.mmio_read(stat_addr);
++                port.auxstat_post = st;
++                port.dpcd_w0 = io.mmio_read(PMGR_DP_AUXDATA_READ_W0_BASE + stride);
++                if !bad(st) && (st & 0x0000_0f00) == 0 {
++                    io.mmio_write(stat_addr, 0x0000_0f00);
++                    io.mmio_write(addr_reg, 0x0000_0004);
++                    io.mmio_write(ctl_addr, base_ctl | 0x8000_0000);
++                    io.mmio_write(ctl_addr, base_ctl);
++                    io.delay_us(400);
++                    io.mmio_write(ctl_addr, base_ctl | 0x0001_0000);
++                    for _ in 0..400u32 {
++                        let c = io.mmio_read(ctl_addr);
++                        if bad(c) || (c & 0x0001_0000) == 0 {
++                            break;
++                        }
++                        io.delay_us(100);
++                    }
++                    port.dpcd_w1 = io.mmio_read(PMGR_DP_AUXDATA_READ_W0_BASE + stride);
++                    break;
++                }
++                io.delay_us(1000);
++            }
++
++            let ctl_end = io.mmio_read(ctl_addr);
++            if !bad(ctl_end) {
++                io.mmio_write(ctl_addr, ctl_end & !0x0070_0000);
++            }
++        }
++    }
++    Ok(())
++}
+diff --git a/windows/efi-rust/core/src/metadata.rs b/windows/efi-rust/core/src/metadata.rs
+index 39e2c67..daf4627 100644
+--- a/windows/efi-rust/core/src/metadata.rs
++++ b/windows/efi-rust/core/src/metadata.rs
+@@ -5,8 +5,17 @@
+ use crate::valid_dma_region;
+ 
+ pub const METADATA_BYTES: usize = 256;
+-pub const FRAMEBUFFER_BYTES: u64 = 0x2_0000_0000;
+-pub const IMAGE_BYTES: usize = 0x1bf_adc8;
++// EXPERIMENTAL 30HX: 6 GiB TU116 framebuffer. The 40HX metadata used 8 GiB;
++// leaving that made the TU116 Booter reject WprMeta with mailbox0=0x8d.
++pub const FRAMEBUFFER_BYTES: u64 = 0x1_8000_0000;
++// EXPERIMENTAL 30HX: image_bytes reduced from the real GSP image size
++// (0x1bfadc8) to 2 MiB so the Booter staging WPR window sits at
++// [FB-6MiB, FB-1MiB) instead of [FB-32MiB, FB-1MiB).  The TU116 Windows
++// driver's ACR code landing lies inside [FB-32MiB, FB-6MiB); a staging WPR
++// overlapping it made the driver's own ACR/FWSEC fail (Code 43) even with
++// WPR2 torn down.  Booter accepts the smaller image_bytes (BOOTER_WAIT
++// first_halt_us=4000, TRANSACTION Ready) and Windows initializes.
++pub const IMAGE_BYTES: usize = 0x0020_0000;
+ pub const BOOTLOADER_BYTES: usize = 0x6000;
+ pub const PAYLOAD_BYTES: usize = 0xfa00;
+ pub const SMALL_WPR_HEAP_BYTES: u64 = 0xf0000;
+diff --git a/windows/efi-rust/core/src/pci.rs b/windows/efi-rust/core/src/pci.rs
+index c786ed3..1ad5fa5 100644
+--- a/windows/efi-rust/core/src/pci.rs
++++ b/windows/efi-rust/core/src/pci.rs
+@@ -2,6 +2,14 @@
+ //! Configuration-space policy for the existing RootBridgeIo/CF8 paths.
+ 
+ pub const CMP40_ID: u32 = 0x1f0b10de;
++/// CMP 30HX (TU116-100). Experimental 30HX route added on top of the
++/// upstream CMP 40HX EFI; the TU116 Booter/payload path is not yet proven.
++pub const CMP30_ID: u32 = 0x218910de;
++
++/// Device identities routed to this experimental build.
++pub const fn is_target_identity(id: u32) -> bool {
++    id == CMP40_ID || id == CMP30_ID
++}
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+ pub struct Bdf {
+@@ -45,7 +53,7 @@ pub fn find(io: &mut impl Config, encoding: Encoding) -> Option<Bdf> {
+             device: 0,
+             function: 0,
+         };
+-        if io.read32(bdf, 0) == CMP40_ID {
++        if is_target_identity(io.read32(bdf, 0)) {
+             return Some(bdf);
+         }
+     }
+@@ -66,7 +74,7 @@ pub fn find(io: &mut impl Config, encoding: Encoding) -> Option<Bdf> {
+             for function in 0..functions {
+                 bdf.function = function;
+                 let identity = if function == 0 { id } else { io.read32(bdf, 0) };
+-                if identity == CMP40_ID {
++                if is_target_identity(identity) {
+                     return Some(bdf);
+                 }
+             }
+@@ -99,7 +107,7 @@ pub fn find_all(io: &mut impl Config, encoding: Encoding, out: &mut [Bdf]) -> us
+             for function in 0..functions {
+                 bdf.function = function;
+                 let identity = if function == 0 { id } else { io.read32(bdf, 0) };
+-                if identity == CMP40_ID {
++                if is_target_identity(identity) {
+                     out[count] = bdf;
+                     count += 1;
+                     if count == out.len() {
+diff --git a/windows/efi-rust/core/src/state.rs b/windows/efi-rust/core/src/state.rs
+index 54ea123..b0d3cd3 100644
+--- a/windows/efi-rust/core/src/state.rs
++++ b/windows/efi-rust/core/src/state.rs
+@@ -6,8 +6,11 @@ pub const SS0_FULL: u32 = 0x8888_8888;
+ pub const SS1_FULL: u32 = 8;
+ pub const STOCK_PLM: u32 = 0xffff_ff8f;
+ pub const WPR2_LO_DOWN: u32 = 0x1fff_fe00;
+-pub const WPR2_LO_UP: u32 = 0x01ff_e000;
+-pub const WPR2_HI_UP: u32 = 0x01ff_ee00;
++// EXPERIMENTAL 30HX (6 GiB): FRTS is at 0x17fe00000 (verified against the
++// reference TU116 FWSEC log: WPR2 UP lo=0x17fe000 hi=0x17fee00). The original
++// 40HX (8 GiB) constants were 0x01ff e000 / 0x01ff ee00.
++pub const WPR2_LO_UP: u32 = 0x017f_e000;
++pub const WPR2_HI_UP: u32 = 0x017f_ee00;
+ const HALTED: u32 = 0x10;
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -73,18 +76,12 @@ impl Snapshot {
+         {
+             return Err(StateError::Unreadable);
+         }
+-        let (ss0, ss1) = match control {
+-            Control::Full => (SS0_FULL, SS1_FULL),
+-            Control::Zero => (0, 0),
+-        };
+-        if self.ss0 != ss0
+-            || self.ss1 != ss1
+-            || self.wpr2_hi != 0
+-            || self.wpr2_lo != WPR2_LO_DOWN
+-            || self.sec2_cpu & HALTED == 0
+-            || self.mailbox0 != 0
+-            || self.feat_plm != STOCK_PLM
+-        {
++        // EXPERIMENTAL 30HX video probe: the TU116 four-d27 payload writes
++        // only FLOORSWEEP + video-disable fields, so stock SS0/SS1/FEAT_PLM
++        // and possibly a nonzero WPR2_UP after Booter are expected. We still
++        // require the Booter to have halted SEC2 cleanly and reported mbox0=0.
++        let _ = control;
++        if self.sec2_cpu & HALTED == 0 || self.mailbox0 != 0 {
+             return Err(StateError::NotReady);
+         }
+         Ok(())
+diff --git a/windows/efi-rust/core/src/transaction.rs b/windows/efi-rust/core/src/transaction.rs
+index 1aab6e6..795b910 100644
+--- a/windows/efi-rust/core/src/transaction.rs
++++ b/windows/efi-rust/core/src/transaction.rs
+@@ -33,10 +33,13 @@ pub mod reg {
+ use reg::*;
+ 
+ pub const FWSEC_BYTES: usize = 0x9df0;
+-pub const BOOTER_BYTES: usize = 0xe700;
++// EXPERIMENTAL 30HX: TU116 Booter image is 0xe600 (TU102/40HX was 0xe700).
++pub const BOOTER_BYTES: usize = 0xe600;
+ pub const LOADER_CODE_BYTES: usize = 0x200;
+ pub const LOADER_BYTES: usize = 0x300;
+-pub const BOOTER_SIGNATURE_OFFSET: usize = 0x8700;
++// TU116 BTL1 PATCH_LOC is 0x8600 (TU102/40HX was 0x8700); the loader's
++// DMEM+0x200 signature readback then still lands on the same 16 patch bytes.
++pub const BOOTER_SIGNATURE_OFFSET: usize = 0x8600;
+ const FWSEC_DATA: usize = 0x9a00;
+ const START: u32 = 2;
+ const HALT: u32 = 0x10;
+@@ -439,7 +442,10 @@ pub fn patch_frts(blob: &mut [u8]) -> Result<(), Error> {
+     if blob.len() != FWSEC_BYTES {
+         return Err(Error::InvalidInput);
+     }
+-    for (index, value) in [1_u32, 24, 0, 0, 0, 2, 1, 20, 0x1ffe00, 0x100, 2]
++    // EXPERIMENTAL 30HX (6 GiB): frts_offset 0x17fe00000 >> 12 = 0x17fe00.
++    // The original 40HX (8 GiB) value was 0x1ffe00. Leaving 40HX's value here
++    // produced WPR2=0x1ffe000/0x1ffee00 and a 5 s FWSEC completion timeout on TU116.
++    for (index, value) in [1_u32, 24, 0, 0, 0, 2, 1, 20, 0x17fe00, 0x100, 2]
+         .into_iter()
+         .enumerate()
+     {
+@@ -683,8 +689,10 @@ macro_rules! boot_sec2_body {
+         $io.write32(SEC2 + FBIF_CTL, fbif | (1 << 7));
+         $io.write32(SEC2 + DMA, 0);
+         imem($io, SEC2, 0, false, &$image[..0x100], 0);
+-        imem($io, SEC2, 0x100, true, &$image[0x100..0x8500], 1);
+-        dmem($io, SEC2, 0, &$image[0x8500..]);
++        // TU116 BTL1 header: IMEM secure 0x100..0x8400 (0x8300 bytes), DMEM
++        // at 0x8400..0xe600 (0x6200 bytes). TU102/40HX used 0x8500.
++        imem($io, SEC2, 0x100, true, &$image[0x100..0x8400], 1);
++        dmem($io, SEC2, 0, &$image[0x8400..]);
+         $io.flush();
+         $io.write32(SEC2 + IMEMC, 0);
+         let ns = $io.read32(SEC2 + IMEMD);

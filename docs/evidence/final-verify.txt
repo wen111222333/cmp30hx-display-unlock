@@ -1,0 +1,47 @@
+﻿CMP 30HX display unlock - final verification (2026-12-30)
+host: Windows 10 22H2 19045, driver 32.0.16.2172 (621.72), CPU-RM mode (EnableGpuFirmware=0, RmDisableGspLoad=1)
+EFI: built from efi/cmpunlocker-30hx-display.patch (544256 B, sha256 15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8);
+     console output disabled at entry (silent boot); full log still written to ESP.
+
+---- nvidia-smi -q (selected) ----
+Driver Version                                         : 621.72 [Deprecated; will be removed in CUDA 14.0. Use KMD Version instead]
+Product Name                                       : NVIDIA CMP 30HX
+Display Attached                                   : Yes
+Display Active                                     : Enabled
+VBIOS Version                                      : 90.16.58.00.21
+GSP Firmware Version                               : N/A
+Bus Id                                         : 00000000:01:00.0
+
+---- verify_display_state.py (excerpt) ----
+=== 1. NVAPI Physical GPU / Output / EDID / I2C ===
+  GPU[0] NVIDIA CMP 30HX | allOut=0xf00 conn=0x400 active=0x400
+    Out 0x100: EDID rc=-121
+    Out 0x200: EDID rc=-121
+    Out 0x400: EDID OK (bytes=256, hdr=00ffffffffffff003103669000000000)
+    Out 0x400: NvAPI_I2CRead(0xA0) rc=0 hdr=020333f123090707830100004a010304
+    Out 0x800: EDID rc=-121
+
+=== 2. Windows QDC Active Paths & Signal Timings ===
+  Path[0] LUID=0000afd8:0 src=0 tgt=0x1102 tech=10(DP_EXT)
+    Monitor: name="P2710R-PRO" fromEdid=1 forced=0 edidValid=1 mfg=0x0331 prod=0x9066
+    Source : 2560x1440 -> Target: active=2560x1440 total=2720x1525 pclk=497.750 MHz hSync=182.996 kHz vSync=119.998 Hz
+    ScanLine (48 samples over 54.3ms): unique=46, vblanks=2, head=[1041, 1253, VB, 156, 355, 556, 760, 962, 1168, 1369, 47, 249]
+  Path[1] LUID=0000acb5:0 src=0 tgt=0x3462b tech=5(HDMI)
+    Monitor: name="H24F8        " fromEdid=1 forced=0 edidValid=1 mfg=0x674d prod=0x2418
+    Source : 1920x1080 -> Target: active=1920x1080 total=2200x1125 pclk=297.000 MHz hSync=135.000 kHz vSync=120.000 Hz
+    ScanLine (48 samples over 65.1ms): unique=44, vblanks=2, head=[138, 278, 417, 557, 696, 834, 974, VB, 138, 278, 416, 621]
+
+---- EFI handoff log (L0000053, excerpt) ----
+CMPUNLOCKER: BEGIN Full; FLR=off(plmclean-test)
+FUSE_PAYLOAD custom_tu116_four_gate=true gates=4
+HANDOFF_CLEANUP PRE WPR2=1ffffe00/00000000 MMU_LOCK=1ffffff0/00000000 SS0=02000100 SS1=00000007 FEAT_PLM=ffffff8f SEC2_CPU=00000010 SEC2_EXCI=00900100 SEC2_MBOX0=00000000 SEC2_MBOX1=00000001 SEC2_BOOTVEC=00000000 SEC2_RPLM=000000ff GSP_CPU=00000010 GSP_EXCI=00
+HANDOFF_CLEANUP POST WPR2=1ffffe00/00000000 MMU_LOCK=1ffffff0/00000000 SS0=02000100 SS1=00000007 FEAT_PLM=ffffff8f SEC2_CPU=00000010 SEC2_EXCI=00000000 SEC2_MBOX0=00000000 SEC2_MBOX1=00000000 SEC2_BOOTVEC=00000000 SEC2_RPLM=000000ff GSP_CPU=00000010 GSP_EXCI=0
+FUSE_DISPLAY ran=true pre_cls=badf1301 pre_ip=badf1301 pre_cap=badf1301 pre_capb=badf1301 pre_pmc=00000101 post_cls=c5700400 post_ip=04000000 post_cap=00000f0f post_capb=000000ff post_pmc=40000101 post_gates_cls=c5700400 wdata_end=00000000
+FUSE_DISPLAY_V2 READY devid=2189 sms=24 swap=false
+CMPUNLOCKER-FUSE: RESULT Ok(()) LCAP=00453d02 LCAP2=0000000e VSEC=00001801 XP0=00000001 gpu_tls=false port_tls=false
+CMPUNLOCKER: HANDOFF_READY Full
+CMPUNLOCKER_END_V3 kind=S bytes=00000000000000007919 fnv=9dc77cb5293836ed
+
+---- boot persistence ----
+[2026-12-30 11:13:33] exit=0 :: ARMED BootNext=Boot0006 (reused, CMP30HX NOFLR Display); BootOrder=Boot0002/Boot0001/Boot0005/Boot0004
+[2026-12-30 11:14:30] exit=0 :: ARMED BootNext=Boot0006 (reused, CMP30HX NOFLR Display); BootOrder=Boot0002/Boot0001/Boot0005/Boot0004

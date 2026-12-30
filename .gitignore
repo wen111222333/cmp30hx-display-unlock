@@ -1,0 +1,7 @@
+﻿__pycache__/
+*.pyc
+*.pyo
+# generated outputs / private ROM dumps
+*.rom
+*.bin
+!scripts/*.py

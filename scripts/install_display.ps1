@@ -1,0 +1,141 @@
+﻿<#
+.SYNOPSIS
+Install the CMP 30HX (TU116) NOFLR display unlock on Windows.
+
+.DESCRIPTION
+Run from an elevated PowerShell. Steps:
+  1. Copy the built EFI (cmp40-unlock-full.efi) to <ESP>\EFI\30HX\BOOTX64.EFI.
+  2. Build the patched software VBIOS override from your own stock 30HX VBIOS
+     dump (or its 327,168-byte Option ROM copy) and verify its SHA-256.
+     Nothing is written to SPI flash.
+  3. Apply the GPU registry profile (software `vbios` override + display/RM keys).
+  4. Install helper scripts to C:\ProgramData\cmp-display and register the
+     SYSTEM AtStartup task "CMP30HX-DisplayBootNext" which re-arms a one-shot
+     BootNext for the next boot (the MSI H81M-E33 firmware rewrites BootOrder).
+  5. Arm BootNext for the next boot.
+
+.NOTES
+Never flashes SPI, never programs fuses. Never sets RmDisableSec2/RMDisableAcr/
+RmAllowPrivSecDisabled/RmDisableFsp/RmDisableGsp (high-risk keys).
+Uninstall with uninstall_display.ps1.
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$EfiPath,
+    [Parameter(Mandatory = $true)][string]$StockVbios,
+    [string]$EspDrive = 'Q:',
+    [string]$InstallDir = 'C:\ProgramData\cmp-display'
+)
+$ErrorActionPreference = 'Stop'
+
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run this script from an elevated (Administrator) PowerShell.'
+}
+
+$here = $PSScriptRoot
+$repoRoot = Split-Path -Parent $here
+$EfiSha = '15E8AC3623DF45B8C808563C5D02C0B345910840EFE6F91D3DDBBE71D922D3D8'
+$VbiosSha = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
+
+function Find-Python {
+    $cands = @(Get-ChildItem 'C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +
+             @(Get-ChildItem 'C:\Users\*\AppData\Local\Programs\Python\Python*\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }) +
+             @(Get-ChildItem 'C:\Program Files\Python*\python.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    foreach ($c in $cands) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+    $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+$py = Find-Python
+if (-not $py) { throw 'python.exe not found' }
+
+if (-not (Test-Path -LiteralPath $EfiPath)) { throw "EFI not found: $EfiPath" }
+if (-not (Test-Path -LiteralPath $StockVbios)) { throw "stock VBIOS not found: $StockVbios" }
+
+New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'backup') | Out-Null
+
+# 1. Mount ESP if needed and copy the EFI.
+if (-not (Test-Path "$EspDrive\")) {
+    $esp = Get-Partition | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | Select-Object -First 1
+    if (-not $esp) { throw 'EFI System Partition not found' }
+    $esp | Add-PartitionAccessPath -AccessPath "$EspDrive\" -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+if (-not (Test-Path "$EspDrive\")) { throw "ESP drive $EspDrive not accessible" }
+New-Item -ItemType Directory -Force -Path "$EspDrive\EFI\30HX" | Out-Null
+Copy-Item -LiteralPath $EfiPath -Destination "$EspDrive\EFI\30HX\BOOTX64.EFI" -Force
+$gotEfi = (Get-FileHash "$EspDrive\EFI\30HX\BOOTX64.EFI" -Algorithm SHA256).Hash
+Write-Host ("[+] EFI  -> {0}\EFI\30HX\BOOTX64.EFI  len={1} sha256={2}" -f $EspDrive, (Get-Item "$EspDrive\EFI\30HX\BOOTX64.EFI").Length, $gotEfi)
+if ($gotEfi -ne $EfiSha) {
+    Write-Warning "EFI SHA-256 differs from the tested build ($EfiSha); continuing with your local build."
+}
+
+# 2. Build the software VBIOS override.
+$romOut = Join-Path $InstallDir '30hx-display-override-final.rom'
+& $py (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py') $StockVbios -o $romOut
+if ($LASTEXITCODE -ne 0) { throw 'VBIOS override build failed' }
+$gotRom = (Get-FileHash -LiteralPath $romOut -Algorithm SHA256).Hash
+if ($gotRom -ne $VbiosSha) { throw "built VBIOS override SHA $gotRom != $VbiosSha" }
+Write-Host "[+] vbios override built: $romOut sha256=$gotRom"
+
+# 3. Locate the GPU class key (PCI 10de:2189) and apply registry profile.
+$classRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+$classKey = $null
+Get-ChildItem $classRoot -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.PSChildName -match '^\d{4}$') {
+        $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+        if ($p.MatchingDeviceId -and ($p.MatchingDeviceId -match '(?i)VEN_10DE&DEV_2189')) { $classKey = $_.PSPath }
+    }
+}
+if (-not $classKey) { throw 'NVIDIA CMP 30HX (10de:2189) display class key not found' }
+$short = $classKey -replace '^Microsoft\.PowerShell\.Core\\Registry::', ''
+$backupReg = Join-Path $InstallDir 'backup\reg-before-display.reg'
+& reg.exe export $short $backupReg /y | Out-Null
+Write-Host "[+] registry backup: $backupReg"
+
+Set-ItemProperty -Path $classKey -Name 'vbios' -Value ([IO.File]::ReadAllBytes($romOut)) -Type Binary
+$dwords = @{
+    AdapterType = 1; EnableMsHybrid = 0; EnableGpuFirmware = 0; RmDisableGspLoad = 1
+    RmDpuHdcpOffload = 0; RmDisableHdcp22 = 1; RMHdcpOffload = 0; RMDisableDispNotifyCfgCmd = 1
+    RMEnableIMP = 0; RmDisableDisplayMux = 17; RMDisableOptimalPowerForPadlinkPll = 1
+    RMDisableDispClkDisablement = 1; RmDispLowPowerFeatures = 0
+    RmDispInitLatencyDispclkOptimization = 0; RMI2cValidatedPortMask = 0x3ff
+    RMI2cRevalidateDdcPortWAR = 1; RMPcieLinkSpeed = 5
+}
+foreach ($kv in $dwords.GetEnumerator()) {
+    Set-ItemProperty -Path $classKey -Name $kv.Key -Value ([int]$kv.Value) -Type DWord
+}
+foreach ($n in 'DevicesConnected', 'RmDisableGsp', 'RmDisableDisplay', 'EdidLock') {
+    Remove-ItemProperty -Path $classKey -Name $n -ErrorAction SilentlyContinue
+}
+Write-Host "[+] registry profile applied under $short"
+
+# 4. Install helper scripts and the SYSTEM startup task.
+foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py') {
+    Copy-Item -LiteralPath (Join-Path $here $f) -Destination (Join-Path $InstallDir $f) -Force
+}
+$taskName = 'CMP30HX-DisplayBootNext'
+Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $InstallDir 'display_autostart.ps1'))
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$trigger.Delay = 'PT8S'
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force `
+    -Description 'Re-arm one-shot BootNext for CMP 30HX NOFLR display EFI' | Out-Null
+Write-Host "[+] scheduled task registered: $taskName"
+
+# 5. Arm BootNext for the next boot.
+Remove-Item -LiteralPath (Join-Path $InstallDir 'display-autostart.log') -Force -ErrorAction SilentlyContinue
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File (Join-Path $InstallDir 'display_autostart.ps1')
+if (Test-Path -LiteralPath (Join-Path $InstallDir 'display-autostart.log')) {
+    Get-Content -LiteralPath (Join-Path $InstallDir 'display-autostart.log') -Encoding UTF8 | Select-Object -Last 2 | ForEach-Object { Write-Host "    $_" }
+}
+
+Write-Host ''
+Write-Host 'Install complete. Reboot now. Requirements for the next boot:'
+Write-Host '  * Display connected to the 30HX DisplayPort (J1) (DVI/J5 tables are patched too).'
+Write-Host '  * The EFI runs before Windows, unlocks the GPU/display, then chainloads Windows.'
+Write-Host '  * The startup task re-arms BootNext each boot; BootOrder keeps Windows Boot Manager first.'
+Write-Host 'Rollback: run uninstall_display.ps1 (elevated), then reboot.'
