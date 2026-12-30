@@ -72,6 +72,7 @@ scripts/
 tools/
   oneclick/CMP30HXSetup.cs         双击 GUI 安装程序源码（+ app.manifest，csc 编译为根目录 CMP30HX-Setup.exe）
   gen3set/Gen3Set.cs               PCIe Gen3 链路设置器（RM BUS_SET_PCIE_SPEED，csc 编译，SYSTEM 开机任务）
+  vbiosgrab/                       像 GPU-Z 一样在 Windows 内直接抓 VBIOS（VbiosGrab.cs + 已签名 inpoutx64.sys，MIT）
 docs/
   FINDINGS.md                      根因与实验结论（WPR 落点、payload、ROM 校验和等）
   evidence/final-verify.txt        最终验证输出
@@ -91,12 +92,16 @@ licenses/                          第三方许可证
 1. UAC 点“是”
 2. 程序会自动在 exe 同目录/上级目录/桌面/文档/下载里找 `*30hx*.rom` / `*90.16.58*.rom`，
    以及之前自动抓取保存的 `C:\ProgramData\cmp-display\vbios.rom`（找到就直接用，不用选）
-3. 没找到任何 VBIOS 文件时**不会弹文件框**：窗口提示“已安排重启自动抓取 VBIOS”并退出（代码 42）。
-   点 **立即重启**：开机前会先运行一次 `VBIOSDUMP.EFI`（一次性 `BootNext`，不改启动顺序、不刷写），
-   通过 GPU 的 BAR0 PROM 窗口只读抓出 VBIOS 到 ESP；进入 Windows 登录后，
-   一次性登录任务会自动重新打开本安装器继续安装（如果没自动弹出，再双击一次即可，
-   它会自动导入抓到 VBIOS 到 `C:\ProgramData\cmp-display\vbios.rom`）
+3. 没找到任何 VBIOS 文件时**不会弹文件框、也不用重启**：安装器会像 GPU-Z 一样在 Windows 内直接抓取——
+   临时加载一个已签名的小驱动 `inpoutx64.sys`（MIT，注册为一次性内核服务 `Cmp30hxVbiosGrab`，读完立刻停止并删除），
+   映射 GPU 的 BAR0 闪存窗口（BAR0 + `0x300000`）只读 1 MiB 原始 VBIOS 到 `C:\ProgramData\cmp-display\vbios.rom`，
+   然后直接继续构建安装。只有该方式被系统安全策略拦截/失败时，才自动回退为“重启抓取”：
+   窗口提示“已安排重启自动抓取 VBIOS”并退出（代码 42）→ 点 **立即重启** → 开机前运行一次 `VBIOSDUMP.EFI`
+   （一次性 `BootNext`，不改启动顺序、不刷写）→ 登录后一次性登录任务自动重新打开本安装器继续安装
+   （如果没自动弹出，再双击一次即可）
 4. 窗口里实时显示构建/安装日志，约 1 分钟（首次会下载 Rust 工具链/输入，可能几分钟）
+   成功构建后，验证过的原厂 Option ROM 会保存到 `C:\ProgramData\cmp-display\vbios.rom`，
+   以后重装/换驱动不再需要原厂 `.rom` 文件，也不会再抓取
 5. 完成后变绿显示 **安装完成**，点 **立即重启** 即可；失败会显示原因和“打开日志文件”
 6. 重启后自检：
    `powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1`
@@ -119,7 +124,8 @@ GUI 日志：`C:\ProgramData\cmp-display\work\setup-gui-*.log`。
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 `
     -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
 
-# 方式 2：没有 VBIOS 文件，自动从显卡抓取（首次运行装好 VBIOSDUMP.EFI 后退出 42；重启后再运行一次本命令即可）
+# 方式 2：没有 VBIOS 文件，自动从显卡抓取（先在 Windows 内直接抓，无需重启；
+#         仅当被系统拦截时才回退为装好 VBIOSDUMP.EFI 并退出 42，重启后再运行一次本命令即可）
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -AutoDump
 ```
 
@@ -194,15 +200,20 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
    `C:\ProgramData\cmp-display\gen3-set.log`。
 7. **VBIOS 自动抓取**（没有现成 VBIOS 文件时）：这块 CMP 30HX（3D controller）的
    PCI ROM BAR 被硬件屏蔽（配置空间 `0x30` 写全 1 读回 `0`），固件也不填
-   `EFI_PCI_IO_PROTOCOL.RomImage/RomSize`。`efi/vbiosdump`（`VBIOSDUMP.EFI`）改走
-   NVIDIA 驱动同款的 GPU 内部闪存窗口：在 UEFI 里打开 GPU 的 memory decode，
-   从 BAR0 + `0x300000`（`NV_PROM_DATA(i)`，偏移取自 open-gpu-kernel-modules
-   `kern_vbios_tu102.c`）只读 1 MiB 原始 VBIOS（开头即 `55 AA …`，前 `0x4FE00`
-   字节 sha256 为 `107fab88…`），写到 `\EFI\30HX\VBIOS_RAW.ROM` 后恢复配置空间。
-   安装器通过一次性 `BootNext` 在下次开机前运行它（`BootOrder` 不变、不刷写），
-   进 Windows 后把 dump 导入 `C:\ProgramData\cmp-display\vbios.rom` 再走正常构建；
-   GUI 版会注册一次性登录任务（`CMP30HX-DumpResume`，`--resume`）自动续装。
-   `build_30hx_display_vbios.py` 现在也接受这种 1 MiB 原始 dump（截取前 `0x4FE00`）。
+   `EFI_PCI_IO_PROTOCOL.RomImage/RomSize`；但 GPU 内部闪存窗口在 Windows 下也能读到
+   （和 GPU-Z 同类做法）：
+   - **首选（Windows 内，无需重启）**：`tools/vbiosgrab/VbiosGrab.cs` 编译成 `VbiosGrab.exe`，
+     从设备 PnP 资源列表取 GPU 的 BAR0，把已签名的 `inpoutx64.sys`（InpOut32，MIT）临时注册为
+     内核服务 `Cmp30hxVbiosGrab`，经它映射 BAR0 + `0x300000`（`NV_PROM_DATA(i)`，偏移取自
+     open-gpu-kernel-modules `kern_vbios_tu102.c`）只读 1 MiB 原始 VBIOS（开头即 `55 AA …`，
+     前 `0x4FE00` 字节 sha256 为 `107fab88…`），写到 `C:\ProgramData\cmp-display\vbios.rom`，
+     随后停止并删除服务。实测驱动加载/读取/卸载约 1–2 秒。
+   - **回退（被系统拦截/失败时）**：`efi/vbiosdump`（`VBIOSDUMP.EFI`）在开机前 UEFI 里打开 GPU
+     memory decode，从同一个 BAR0 + `0x300000` 窗口读 1 MiB 写到 `\EFI\30HX\VBIOS_RAW.ROM` 并恢复
+     配置空间；安装器用一次性 `BootNext` 运行它（`BootOrder` 不变、不刷写），进 Windows 后导入
+     `vbios.rom` 再走正常构建；GUI 版会注册一次性登录任务（`CMP30HX-DumpResume`，`--resume`）自动续装。
+   - `build_30hx_display_vbios.py` 接受上述 1 MiB 原始 dump（截取前 `0x4FE00`）；每次成功构建还会把
+     验证过的原厂 Option ROM 存回 `vbios.rom`（`--save-stock`），之后重装无需原文件也不再抓取。
 
 详细根因、实验过程与排错见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
@@ -272,12 +283,15 @@ already-Gen2 link can return `0x40 INVALID_STATE`; the task retries for 30 s
 and runs again on the next boot.) See `docs/evidence/pcie-gen3-verify.txt` and
 `docs/FINDINGS.md` section 9.
 
-No GPU-Z is required: when no stock VBIOS file is found, the installer builds
-`VBIOSDUMP.EFI` (`efi/vbiosdump`, Rust UEFI app), arms a one-shot `BootNext`,
-and exits with code 42. That EFI app reads the 1 MiB flash window through the
-GPU's BAR0 `NV_PROM_DATA` window (BAR0 + `0x300000`; the card's PCI ROM BAR is
-hardwired to zero and the firmware leaves `RomImage/RomSize` empty) and writes
-`\EFI\30HX\VBIOS_RAW.ROM`; after Windows starts, the installer imports it to
-`C:\ProgramData\cmp-display\vbios.rom` and continues. The GUI build also
-registers a one-shot AtLogon task (`CMP30HX-DumpResume`) so it reopens itself
-after logon and finishes the install. Nothing is written to flash or fuses.
+No GPU-Z is required: when no stock VBIOS file is found, the installer first
+captures the VBIOS inside Windows, GPU-Z style: `tools/vbiosgrab` temporarily
+loads the signed MIT-licensed `inpoutx64.sys` as service `Cmp30hxVbiosGrab`,
+maps the GPU's BAR0 flash window (`NV_PROM_DATA`, BAR0 + `0x300000`; the card's
+PCI ROM BAR is hardwired to zero and the firmware leaves `RomImage/RomSize`
+empty), copies 1 MiB to `C:\ProgramData\cmp-display\vbios.rom`, and stops and
+deletes the service again - no reboot. Only if that is blocked does it fall
+back to `VBIOSDUMP.EFI` (`efi/vbiosdump`, Rust UEFI app): one-shot `BootNext`,
+exit code 42, a one-shot AtLogon task (`CMP30HX-DumpResume`) reopens the GUI
+after the dump boot. Every successful build also saves the validated stock
+Option ROM to `vbios.rom`, so later reinstalls need neither a VBIOS file nor a
+capture. Nothing is written to flash or fuses.

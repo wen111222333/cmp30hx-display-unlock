@@ -64,6 +64,17 @@ It builds on work released by others; their licenses remain in force.
   GPL-2.0). No NVIDIA code or firmware binary is included; only the documented
   register offset is used.
 
+## tools/vbiosgrab/inpoutx64.sys (InpOut32 / InpOutx64, MIT)
+
+- `tools/vbiosgrab/inpoutx64.sys` is the unmodified signed 64-bit driver
+  from InpOut32 v1.5.0.1 by Phil Gibbons / Highresolution Enterprises
+  (https://www.highrez.co.uk/downloads/inpout32/), distributed under the MIT
+  license; the license text is in `licenses/inpout32-MIT.txt`.
+- It is used only as a temporary kernel service (`Cmp30hxVbiosGrab`) that maps
+  a physical address range so that `tools/vbiosgrab/VbiosGrab.cs` (original
+  code of this repository) can read the GPU's flash window. The service is
+  stopped and deleted after the read.
+
 ## Calibration data
 
 - `vbios/build_30hx_display_vbios.py` embeds small display calibration

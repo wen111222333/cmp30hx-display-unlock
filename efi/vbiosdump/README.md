@@ -4,6 +4,11 @@ Small Rust UEFI application (`uefi = 0.41.0`, built with
 `stable-x86_64-pc-windows-gnu` + target `x86_64-unknown-uefi`) that dumps the
 CMP 30HX VBIOS from the card without GPU-Z, Windows drivers, or flash access.
 
+> The installer's preferred capture path is now the in-Windows grabber
+> `tools/vbiosgrab` (GPU-Z style, temporary signed driver, no reboot). This
+> UEFI dumper is the automatic fallback when that is blocked or unavailable
+> (and can still be armed manually with `scripts\build_and_install.ps1 -AutoDump`).
+
 ## Why not the PCI ROM BAR
 
 On the ASUS CMP 30HX (3D controller, `10de:2189`):

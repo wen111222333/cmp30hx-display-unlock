@@ -13,14 +13,18 @@ installed via rustup when missing.  Network access is required.
 
   0. Ensure Git + Python 3 (auto-download PortableGit / Python 3.12.10
      embeddable into ToolsDir if not found; skipped when already present).
-  0b. Auto VBIOS capture (-AutoDump, no -StockVbios): if the ESP already holds
-     a valid \EFI\30HX\VBIOS_RAW.ROM dump from the previous boot, import it to
-     C:\ProgramData\cmp-display\vbios.rom and continue.  Otherwise build
-     efi\vbiosdump (CMP30HX VBIOSDUMP.EFI, reads the flash through the GPU
-     BAR0 PROM window), copy it to the ESP, arm a one-shot BootNext for it,
-     optionally register a one-shot AtLogon resume task (-ResumeExe), and exit
-     with code 42 (VBIOS_DUMP_ARMED): reboot, the dumper runs once before
-     Windows, then run this installer again (or let the resume task do it).
+  0b. Auto VBIOS capture (-AutoDump, no -StockVbios): use, in order:
+     (a) a valid \EFI\30HX\VBIOS_RAW.ROM left on the ESP by the previous boot,
+     (b) C:\ProgramData\cmp-display\vbios.rom saved by an earlier run,
+     (c) in-Windows capture, GPU-Z style: tools\vbiosgrab (VbiosGrab.exe +
+         inpoutx64.sys, a signed MIT driver loaded as a temporary kernel
+         service and deleted right after) maps the GPU BAR0 flash window
+         (BAR0 + 0x300000) and copies 1 MiB out - no reboot,
+     (d) fallback: build efi\vbiosdump (CMP30HX VBIOSDUMP.EFI), copy it to the
+         ESP, arm a one-shot BootNext, optionally register a one-shot AtLogon
+         resume task (-ResumeExe), and exit 42 (VBIOS_DUMP_ARMED): reboot, the
+         dumper runs once before Windows, then run this installer again (or
+         let the resume task do it).
   1. Validate the stock VBIOS and build the software override ROM
      (vbios/build_30hx_display_vbios.py; pinned sha256 585ecb87...).
   2. Extract the TU116 FWSEC from that ROM (efi/extract_fwsec.py; pinned
@@ -393,10 +397,51 @@ if (-not $EnsureToolsOnly -and $AutoDump -and -not $StockVbios) {
         Ok ("using previously captured VBIOS dump: {0}" -f $savedRaw)
     }
 
+    # (c) GPU-Z-style capture inside Windows: a small signed driver (inpoutx64.sys,
+    #     MIT, loaded as a temporary kernel service and deleted afterwards) maps the
+    #     GPU BAR0 flash window (BAR0 + 0x300000) and copies 1 MiB out.  No reboot.
+    if (-not $rawFound) {
+        try {
+            $grabSrc = Join-Path $repoRoot 'tools\vbiosgrab\VbiosGrab.cs'
+            $grabSys = Join-Path $repoRoot 'tools\vbiosgrab\inpoutx64.sys'
+            $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+            if ((Test-Path -LiteralPath $grabSrc) -and (Test-Path -LiteralPath $grabSys) -and (Test-Path -LiteralPath $csc)) {
+                $grabDir = 'C:\ProgramData\cmp-display\vbiosgrab'
+                New-Item -ItemType Directory -Force -Path $grabDir | Out-Null
+                Copy-Item -LiteralPath $grabSys -Destination (Join-Path $grabDir 'inpoutx64.sys') -Force
+                $grabExe = Join-Path $grabDir 'VbiosGrab.exe'
+                $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+                & $csc /nologo /optimize+ "/out:$grabExe" $grabSrc 2>&1 | ForEach-Object { Write-Host ("    " + $_) }
+                $cscCode = $LASTEXITCODE
+                if ($cscCode -eq 0 -and (Test-Path -LiteralPath $grabExe)) {
+                    Write-Host '    trying in-Windows flash-window capture (temporary signed driver, GPU-Z style)...'
+                    & $grabExe --out $savedRaw 2>&1 | ForEach-Object { Write-Host ("    " + $_) }
+                    $grabCode = $LASTEXITCODE
+                    $ErrorActionPreference = $prev
+                    if ($grabCode -eq 0 -and (Test-RawFlashDump $savedRaw)) {
+                        $rawFound = $savedRaw
+                        Ok ("VBIOS captured from the card in Windows, no reboot needed: {0}" -f $savedRaw)
+                    } else {
+                        Write-Host ("    in-Windows capture not available (VbiosGrab exit {0}); falling back to the one-shot UEFI dumper." -f $grabCode)
+                        Remove-Item -LiteralPath $savedRaw -Force -ErrorAction SilentlyContinue
+                    }
+                } else {
+                    $ErrorActionPreference = $prev
+                    Write-Host '    VbiosGrab.exe compile failed; falling back to the one-shot UEFI dumper.'
+                }
+            } else {
+                Write-Host '    tools\vbiosgrab or csc.exe missing; falling back to the one-shot UEFI dumper.'
+            }
+        } catch {
+            Write-Host ("    in-Windows capture error: " + $_.Exception.Message + "; falling back to the one-shot UEFI dumper.")
+            Remove-Item -LiteralPath $savedRaw -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     if ($rawFound) {
         $StockVbios = $rawFound
     } else {
-        # No dump yet: build CMP30HX VBIOSDUMP.EFI, put it on the ESP, arm a one-shot boot.
+        # Still no dump: build CMP30HX VBIOSDUMP.EFI, put it on the ESP, arm a one-shot boot.
         Initialize-Rust
         $dumperSrc = Join-Path $repoRoot 'efi\vbiosdump'
         # Cargo/GNU ld cannot link from the non-ASCII repo path -> build in an ASCII work dir.
@@ -474,7 +519,10 @@ Write-Host ("  python    : {0}" -f $py)
 # ---------- 1. VBIOS override ROM (validates the stock input, gives us a 327168-byte ROM) ----------
 Step '1/6 stock VBIOS -> override ROM (also validates the dump)'
 $romTmp = Join-Path $WorkDir '30hx-display-override-build.rom'
-Invoke-Stream { & $py (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py') $StockVbios -o $romTmp } 'VBIOS override build'
+# Also keep the validated stock Option ROM at C:\ProgramData\cmp-display\vbios.rom so
+# later installs/reinstalls need neither the original .rom file nor a VBIOS capture boot.
+$savedStock = 'C:\ProgramData\cmp-display\vbios.rom'
+Invoke-Stream { & $py (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py') $StockVbios -o $romTmp --save-stock $savedStock } 'VBIOS override build'
 Assert-Sha $romTmp $PinRom 'override ROM'
 
 # ---------- 2. TU116 FWSEC from that ROM ----------

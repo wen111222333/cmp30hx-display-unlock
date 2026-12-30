@@ -5,12 +5,14 @@
 // stock CMP 30HX VBIOS dump (*30hx*.rom / *90.16.58*.rom, or a previously
 // captured C:\ProgramData\cmp-display\vbios.rom) next to the exe, in the
 // user's Desktop / Documents / Downloads.  If none is found it does NOT ask for
-// a file: scripts\build_and_install.ps1 -AutoDump installs VBIOSDUMP.EFI on
-// the ESP and arms a one-shot BootNext; after the reboot the dumper captures
-// the VBIOS from the card and a one-shot AtLogon task relaunches this installer
-// (--resume) to finish.  Output is streamed into the window; exit code 42
-// means "VBIOS dump scheduled, reboot"; exit code 0 offers "Reboot now" /
-// "Reboot later".
+// a file: scripts\build_and_install.ps1 -AutoDump captures the VBIOS from the
+// card inside Windows, GPU-Z style (tools\vbiosgrab: temporary signed driver
+// reads the GPU BAR0 flash window, no reboot) and continues the install.
+// Only if that is blocked does it fall back to installing VBIOSDUMP.EFI on the
+// ESP + one-shot BootNext; after that reboot a one-shot AtLogon task relaunches
+// this installer (--resume) to finish.  Output is streamed into the window;
+// exit code 42 means "VBIOS dump scheduled, reboot"; exit code 0 offers
+// "Reboot now" / "Reboot later".
 //
 // Build (Windows built-in .NET Framework 4 C# compiler, no SDK):
 //   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
@@ -75,7 +77,7 @@ class MainForm : Form
         Controls.Add(title);
 
         Label sub = new Label();
-        sub.Text = "不改 BIOS、不写熔丝。有原厂 VBIOS 文件会自动使用；没有时会重启一次自动从显卡抓取，然后继续构建 EFI 并安装。";
+        sub.Text = "不改 BIOS、不写熔丝。有原厂 VBIOS 文件会自动使用；没有时会像 GPU-Z 一样在 Windows 里直接抓取显卡 VBIOS（无需重启），然后构建 EFI 并安装。";
         sub.AutoSize = true;
         sub.ForeColor = Color.DimGray;
         sub.Location = new Point(20, 48);
@@ -239,7 +241,7 @@ class MainForm : Form
         AppendLog("CMP 30HX 一键安装  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         if (autoDump)
         {
-            AppendLog("VBIOS: 未找到现成文件，将自动从显卡抓取（需要重启一次；如 ESP 上已有抓取结果会直接使用）");
+            AppendLog("VBIOS: 未找到现成文件，将自动从显卡抓取（Windows 内直接读取，通常无需重启；若被系统拦截才回退为重启一次抓取）");
         }
         else
         {

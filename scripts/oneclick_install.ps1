@@ -10,11 +10,13 @@ Launched by ..\OneClick-Install.cmd (or run directly).  It:
      repo, Desktop, Documents or Downloads, or a previously captured
      C:\ProgramData\cmp-display\vbios.rom),
   3. runs scripts\build_and_install.ps1: if no dump exists yet, the script
-     installs VBIOSDUMP.EFI, arms a one-shot BootNext, exits 42, and this
-     script offers to reboot; after that reboot run it again and it imports
-     the captured VBIOS and continues (builds the EFI from source, installs
-     override ROM, registry profile, ESP EFI, SYSTEM tasks
-     CMP30HX-DisplayBootNext + CMP30HX-Gen3Speed, one-shot BootNext),
+     first captures the VBIOS inside Windows, GPU-Z style (tools\vbiosgrab,
+     temporary signed driver, no reboot).  Only if that fails it installs
+     VBIOSDUMP.EFI, arms a one-shot BootNext, exits 42, and this script offers
+     to reboot; after that reboot run it again and it imports the captured
+     VBIOS and continues (builds the EFI from source, installs override ROM,
+     registry profile, ESP EFI, SYSTEM tasks CMP30HX-DisplayBootNext +
+     CMP30HX-Gen3Speed, one-shot BootNext),
   4. offers to reboot now once the install is complete.
 
 Nothing is flashed to SPI and no fuse is programmed.

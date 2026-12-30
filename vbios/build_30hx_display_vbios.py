@@ -214,6 +214,10 @@ def main() -> int:
     ap.add_argument("input", nargs="?", type=Path,
                     help="stock 30HX VBIOS dump (full 1,047,040 B or 327,168 B Option ROM)")
     ap.add_argument("-o", "--output", type=Path, default=here / "30hx-display-override-final.rom")
+    ap.add_argument("--save-stock", type=Path, default=None,
+                    help="also save the validated stock Option ROM (327,168 B) here, e.g. "
+                         "C:\\ProgramData\\cmp-display\\vbios.rom, so later installs need neither "
+                         "the original dump file nor a VBIOS capture reboot")
     args = ap.parse_args()
     src = args.input
     if src is None:
@@ -223,7 +227,13 @@ def main() -> int:
                 break
     if src is None:
         ap.error("stock VBIOS input not given and 30hx-stock-90.16.58.00.21.rom not found")
-    rom = build(load_stock_rom(src))
+    stock = load_stock_rom(src)
+    if args.save_stock is not None:
+        args.save_stock.parent.mkdir(parents=True, exist_ok=True)
+        args.save_stock.write_bytes(stock)
+        print(f"saved stock Option ROM {args.save_stock} ({len(stock)} bytes), "
+              f"SHA-256={hashlib.sha256(stock).hexdigest()}")
+    rom = build(stock)
     args.output.write_bytes(rom)
     print(f"wrote {args.output} ({len(rom)} bytes), SHA-256={hashlib.sha256(rom).hexdigest()}")
     print("Never flash this image to SPI; it is only for the Windows `vbios` registry value.")
