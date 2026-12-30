@@ -37,7 +37,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
 $EfiSha = 'F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3'
-$VbiosSha = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
+$VbiosSha = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
 
 function Find-Python {
     $auto = @((Join-Path $InstallDir 'python\python.exe'))

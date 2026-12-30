@@ -14,13 +14,13 @@ Output: 327,168-byte Option ROM override for the Windows driver `vbios`
 
 The patcher is structure-driven rather than hash-pinned: it parses the BIT
 token table (TMDS / DISPLAY / DP pointers), locates the TMDS, DISPLAY, DP,
-GPIO, DCB, Connector, script, PADCTL, PROG-clock and P-State tables by their
-signatures/anchors, verifies the expected skeleton bytes at every edit site
+GPIO, DCB, Connector and PADCTL tables by their signatures/anchors, verifies
+the expected skeleton bytes at every edit site
 (old bytes or already-patched bytes), applies the display-table fixes and
 recomputes every sum8 checksum block (segment boundaries found from the PCIR
 images and the 0x200-aligned "VN"/"NV" section headers).  The stock Option ROM
 from VBIOS 90.16.58.00.21 is the reference layout and its pinned output is
-585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd; a different
+8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee; a different
 30HX VBIOS with the same layout gets the same edits and its own output hash.
 If an anchor is missing the script stops with an explicit message instead of
 writing a broken image.
@@ -29,13 +29,17 @@ The patch restores the display tables that the mining VBIOS gutted:
   * BIT token display-table pointers (TMDS / DISPLAY / DP)
   * GPIO v4.1 HPD entries for GPIO14/17/18/27
   * DCB 4.1 and Connector tables (J1 native DP + J5 HDMI/TMDS)
-  * TMDS (BIT 'U') SOR_PLL / PADCTL / IED and DP (BIT 'd') scripts / LEVELS
-  * PROG clock entries and P-State[0/3/6] records
+  * TMDS (BIT 'U') SOR_PLL / PADCTL / IED calibration and the DP (BIT 'd')
+    header[11] + 120-byte LEVELS table
+  * ENT PADCTL TX_PU entries
   * sum8 checksum blocks of every ROM segment
 
-The two clock-curve entries at 0x75B5/0x75D6 are intentionally left stock:
-changing them made nvlddmkm 621.72 reject the adapter (Code 43) on the test
-30HX even with the PState/PROG patches; the stock curves + patched PState work.
+The DP before_lt SOR_PLL script, the PROG clock entries and the P-State
+records are intentionally left at their stock values: patching them (as
+earlier builds did) made 2560x1440 at 120/144 Hz flicker on the test 30HX,
+while the display-tables-only override is stable at 60/75/100/144 Hz
+(8 bpc, DP 1.2 HBR2).  165/180 Hz exceed the HBR2 bandwidth margin of this
+monitor and flicker regardless.
 """
 import argparse
 import hashlib
@@ -47,7 +51,7 @@ ROM_LEN = 0x4FE00
 FULL_DUMP_LEN = 0xFFA00
 STOCK_ROM_SHA = "107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46"
 STOCK_FULL_SHA = "ce9975efa96faf21db4b6f4efb5f2211267b933658424918f7d74b6730bdf000"
-TESTED_OUTPUT_SHA = "585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd"
+TESTED_OUTPUT_SHA = "8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee"
 FINAL_SHA = TESTED_OUTPUT_SHA
 PCI_VENDOR_NVIDIA = 0x10DE
 PCI_DEVICE_CMP30HX = 0x2189
@@ -66,19 +70,6 @@ STOCK_DP_PLACEHOLDER = bytes.fromhex(
     "140022190a331e14442b28661e0033250f442f21662800443214663c0066"
     "0f00221609331d0e44271266170033210944270e661f0044270966270066"
 )
-# Target PROG clock entries (3 bytes each, 11 entries, stride 0x1C).
-PROG_VALUES = [
-    bytes.fromhex("129300"), bytes.fromhex("124401"), bytes.fromhex("129501"),
-    bytes.fromhex("121c02"), bytes.fromhex("128802"), bytes.fromhex("122a03"),
-    bytes.fromhex("020100"), bytes.fromhex("020200"), bytes.fromhex("020300"),
-    bytes.fromhex("020300"), bytes.fromhex("020300"),
-]
-PROG_ENTRY_COUNT = 11
-PROG_ENTRY_STRIDE = 0x1C
-# Bytes 3..27 of every PROG entry are identical (ff 00 ... ff ff ff); used as
-# the structural anchor so the table is found even if the clock values differ.
-PROG_ENTRY_TAIL = bytes.fromhex("ff000000000000000000ff0000ff0000ff0000ff0000ffffff")
-
 # TMDS table (BIT 'U') calibration patches, relative to the TMDS table start.
 TMDS_REL_PATCHES = [
     (0x09F, 0x00, 0x05), (0x0A0, 0x01, 0x05), (0x0B1, 0x00, 0x58), (0x0B8, 0x01, 0x00),
@@ -94,12 +85,6 @@ DISPLAY_TABLE_SIZE = 0x2FC  # DISPLAY table sits right before the TMDS table
 DP_TABLE_MAGIC = bytes.fromhex("420d02")
 DP_LEVELS_REL = 0x1B
 DP_HDR11_REL = 0x0B
-# DP (BIT 'd') before_lt SOR_PLL script patches, offsets relative to DP table.
-DP_SCRIPT_PATCHES = [
-    (-0xADD, "6e38c16140fcffffff01000000", "6e38c161400cf0ffff42040000", "DP_PLL_CTL"),
-    (-0xAD0, "7a0cc0614010030001", "7a0cc0614010030505", "DP_SOR_PLL0"),
-    (-0xABE, "7ab8c1614000050000", "7ab8c1614000050038", "DP_SOR_PLL4"),
-]
 # ENT PADCTL TX_PU entries: "6e30c16160ff0fffff00" + hi(30/40/50) + 00 00 -> hi=0x20.
 PADCTL_PATTERN = bytes.fromhex("6e30c16160ff0fffff00")
 PADCTL_OLD_HI = (0x30, 0x40, 0x50)
@@ -126,26 +111,6 @@ CONNECTOR_HEADER_DELTA = 3
 CONNECTOR_PLACEHOLDER = bytes.fromhex("ff000000") * 16
 CONNECTORS = [0x00020046, 0x00010161, 0x01000246, 0x00001361]
 TABLE_COUNT = 0x10
-
-# P-State table: NPDE section header followed by 65-byte P-State records.
-PSTATE_HEADER_MAGIC = b"NPDE\x01\x01\x14\x00"
-PSTATE_RECORDS_OFFSET = 0x1F
-PSTATE_RECORD_SIZE = 65
-PSTATE_RECORDS = {
-    0: bytes.fromhex(
-        "07000000ff85022c41a10058021c029600950195416500760249829d00930093c024002b021c4292001c02"
-        "1c02870038042a030e010100014000001c021cc28a00"
-    ),
-    3: bytes.fromhex(
-        "0c080302ff85022c010d0257035783f60189138953e204570357c310021c029581ca002b021c82e7011c02"
-        "1c02870038042a834c01030003c00000c1021c825101"
-    ),
-    6: bytes.fromhex(
-        "0f0c0402ff85022c010d0257035783f601591b595bd606570357c310021c029581ca002b021c82e7011c02"
-        "1c02870038042a834c01030003c00000c1021c825101"
-    ),
-}
-
 
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -246,24 +211,39 @@ def find_all(hay: bytes, needle: bytes):
         pos = i + 1
 
 
-def find_tmds_table(rom: bytes) -> int:
-    cands = []
-    for c in find_all(rom, TMDS_TABLE_MAGIC):
+def find_tmds_table(rom: bytes):
+    """Return (tmds_offset, strict).  strict=False means the TMDS table was
+    found through its magic + DISPLAY-table adjacency, so the relative patch
+    bytes are unknown placeholders and get overwritten unconditionally."""
+    magic = find_all(rom, TMDS_TABLE_MAGIC)
+    strict = []
+    for c in magic:
+        if c + 0x200 >= len(rom):
+            continue
         ok = True
         for rel, old, new in TMDS_REL_PATCHES:
             if c + rel >= len(rom) or rom[c + rel] not in (old, new):
                 ok = False
                 break
-        if ok and c + 0x200 < len(rom):
-            cands.append(c)
-    if len(cands) == 1:
-        return cands[0]
-    if not cands:
-        raise SystemExit(
-            "TMDS table not found (no 20 0d 04 candidate matches the expected skeleton) - "
-            "this 30HX VBIOS has a different layout and needs a dedicated adapter"
-        )
-    raise SystemExit(f"ambiguous TMDS table candidates: {[hex(c) for c in cands]}")
+        if ok:
+            strict.append(c)
+    if len(strict) == 1:
+        return strict[0], True
+    if len(strict) > 1:
+        raise SystemExit(f"ambiguous TMDS table candidates: {[hex(c) for c in strict]}")
+    # Relaxed anchor: TMDS table magic followed by the DISPLAY table (which sits
+    # exactly DISPLAY_TABLE_SIZE bytes before the TMDS table in TU116 ROMs).
+    relaxed = [c for c in magic
+               if c - DISPLAY_TABLE_SIZE >= 0
+               and rom[c - DISPLAY_TABLE_SIZE:c - DISPLAY_TABLE_SIZE + 3] == DISPLAY_TABLE_MAGIC]
+    if len(relaxed) == 1:
+        return relaxed[0], False
+    if len(relaxed) > 1:
+        raise SystemExit(f"ambiguous TMDS/DISPLAY table candidates: {[hex(c) for c in relaxed]}")
+    raise SystemExit(
+        "TMDS table not found (no 20 0d 04 candidate, and none right after a 22 05 02 DISPLAY table) - "
+        "this 30HX VBIOS has a different layout and needs a dedicated adapter"
+    )
 
 
 def find_display_table(rom: bytes, tmds_off: int) -> int:
@@ -276,42 +256,76 @@ def find_display_table(rom: bytes, tmds_off: int) -> int:
     raise SystemExit("DISPLAY table not found right before the TMDS table - unsupported VBIOS layout")
 
 
-def find_dp_table(rom: bytes) -> int:
+def find_dp_table(rom: bytes):
+    """Return (dp_offset, mode) with mode 'placeholder' (stock gutted ROM),
+    'done' (already calibrated) or 'magic' (unknown placeholder skeleton)."""
     holders = find_all(rom, STOCK_DP_PLACEHOLDER)
+    mode = "placeholder"
     if len(holders) == 1:
         dp = holders[0] - DP_LEVELS_REL
     elif len(holders) == 0:
         done = find_all(rom, DP_LEVELS)
-        if len(done) != 1:
-            raise SystemExit(
-                "DP LEVELS table not found (neither the stock placeholder nor the calibrated table) - "
-                "this 30HX VBIOS has a different layout and needs a dedicated adapter"
-            )
-        dp = done[0] - DP_LEVELS_REL
+        if len(done) == 1:
+            dp = done[0] - DP_LEVELS_REL
+            mode = "done"
+        elif len(done) > 1:
+            raise SystemExit(f"ambiguous calibrated DP LEVELS hits: {[hex(h) for h in done]}")
+        else:
+            # Different gutted skeleton: DP table magic + header[11] (0x19 stock
+            # / 0x28 calibrated) with room for the 120-byte LEVELS table at +0x1B.
+            cands = [c for c in find_all(rom, DP_TABLE_MAGIC)
+                     if c >= 0x20 and c + DP_LEVELS_REL + len(DP_LEVELS) <= len(rom)
+                     and rom[c + DP_HDR11_REL] in (0x19, 0x28)]
+            if len(cands) != 1:
+                raise SystemExit(
+                    "DP table not found (no stock/calibrated DP LEVELS table and no unique 42 0d 02 table "
+                    "with header[11] 0x19/0x28) - this 30HX VBIOS has a different layout and needs a dedicated adapter"
+                )
+            dp = cands[0]
+            mode = "magic"
     else:
         raise SystemExit(f"ambiguous DP LEVELS placeholder hits: {[hex(h) for h in holders]}")
     if dp < 0 or rom[dp:dp + 3] != DP_TABLE_MAGIC:
         raise SystemExit(f"DP table signature 42 0d 02 missing at 0x{dp:x} - unsupported VBIOS layout")
-    return dp
+    return dp, mode
 
 
 def find_dcb_and_connector(rom: bytes):
     """Return (dcb_hdr, dcb_entries, conn_hdr, conn_entries, already_patched)."""
     holders = find_all(rom, DCB_PLACEHOLDER)
+    already = False
     if len(holders) == 1:
         dcb_entries = holders[0]
-        already = False
-    elif len(holders) == 0:
+    elif len(holders) > 1:
+        raise SystemExit(f"ambiguous DCB placeholder hits: {[hex(h) for h in holders]}")
+    else:
         first = struct.pack("<II", *DCB_ENTRIES[0])
         done = find_all(rom, first)
-        if len(done) != 1:
-            raise SystemExit(
-                "DCB table not found (no 16x 0e00.. placeholder and no patched DCB) - unsupported VBIOS layout"
-            )
-        dcb_entries = done[0]
-        already = True
-    else:
-        raise SystemExit(f"ambiguous DCB placeholder hits: {[hex(h) for h in holders]}")
+        if len(done) == 1:
+            dcb_entries = done[0]
+            already = True
+        elif len(done) > 1:
+            raise SystemExit(f"ambiguous patched DCB candidates: {[hex(h) for h in done]}")
+        else:
+            # Different gutted skeleton: locate the DCB table through the
+            # Connector placeholder (16 x ff000000 at dcb_entries + 0x1FB) and
+            # require the 16 DCB entries to be one uniform 8-byte placeholder.
+            conns = find_all(rom, CONNECTOR_PLACEHOLDER)
+            if len(conns) == 1 and conns[0] - CONNECTOR_DELTA >= DCB_HEADER_MINUS_ENTRIES:
+                cand = conns[0] - CONNECTOR_DELTA
+                entries = [bytes(rom[cand + i * 8:cand + i * 8 + 8]) for i in range(16)]
+                if all(e == entries[0] for e in entries):
+                    dcb_entries = cand
+                else:
+                    raise SystemExit(
+                        "DCB table not found (Connector placeholder found but the 16 DCB entries are not a "
+                        "uniform placeholder) - this 30HX VBIOS has a different layout and needs a dedicated adapter"
+                    )
+            else:
+                raise SystemExit(
+                    "DCB table not found (no 16x DCB placeholder, no patched DCB and no Connector-placeholder "
+                    "anchor) - this 30HX VBIOS has a different layout and needs a dedicated adapter"
+                )
     dcb_hdr = dcb_entries - DCB_HEADER_MINUS_ENTRIES
     if dcb_hdr < 0 or dcb_entries + len(DCB_PLACEHOLDER) > len(rom):
         raise SystemExit("DCB table anchor is out of range - unsupported VBIOS layout")
@@ -338,58 +352,6 @@ def find_dcb_and_connector(rom: bytes):
             "- unsupported VBIOS layout"
         )
     return dcb_hdr, dcb_entries, conn_hdr, conn_entries, already
-
-
-def find_prog_entries(rom: bytes) -> int:
-    """Return the offset of PROG entry 0 (11 entries of 0x1C bytes)."""
-    tail = PROG_ENTRY_TAIL
-    raw_hits = set(find_all(rom, tail))
-    starts = []
-    for x in sorted(raw_hits):
-        if (x - PROG_ENTRY_STRIDE) in raw_hits:
-            continue  # not the first entry of a run
-        if all((x + k * PROG_ENTRY_STRIDE) in raw_hits for k in range(1, PROG_ENTRY_COUNT)):
-            starts.append(x - 3)
-    if len(starts) == 1:
-        return starts[0]
-    if not starts:
-        raise SystemExit(
-            "PROG clock table not found (no run of 11 entries with the expected 0x1C stride/tail) - "
-            "unsupported VBIOS layout"
-        )
-    raise SystemExit(f"ambiguous PROG table candidates: {[hex(s) for s in starts]}")
-
-
-def find_pstate_records(rom: bytes) -> int:
-    """Return the offset of P-State record 0 (NPDE section header + 0x1F)."""
-    cands = []
-    for h in find_all(rom, PSTATE_HEADER_MAGIC):
-        rec = h + PSTATE_RECORDS_OFFSET
-        if rec + 8 * PSTATE_RECORD_SIZE > len(rom):
-            continue
-        if (rom[rec] == 0x07 and rom[rec + 1 * PSTATE_RECORD_SIZE] == 0xFF
-                and rom[rec + 3 * PSTATE_RECORD_SIZE] == 0x0C
-                and rom[rec + 6 * PSTATE_RECORD_SIZE] == 0x0F):
-            cands.append(rec)
-    if len(cands) == 1:
-        return cands[0]
-    # Fallback: three records sharing the 0xff85022c field at record+4.
-    anchor = bytes.fromhex("ff85022c")
-    hits = [i - 4 for i in find_all(rom, anchor)]
-    hits = [s for s in hits if 0 <= s and s + 7 * PSTATE_RECORD_SIZE <= len(rom)
-            and rom[s] == 0x07 and rom[s + 3 * PSTATE_RECORD_SIZE] == 0x0C
-            and rom[s + 6 * PSTATE_RECORD_SIZE] == 0x0F
-            and rom[s + 4:s + 8] == anchor
-            and rom[s + 3 * PSTATE_RECORD_SIZE + 4:s + 3 * PSTATE_RECORD_SIZE + 8] == anchor
-            and rom[s + 6 * PSTATE_RECORD_SIZE + 4:s + 6 * PSTATE_RECORD_SIZE + 8] == anchor]
-    if len(hits) == 1:
-        return hits[0]
-    if not hits and not cands:
-        raise SystemExit(
-            "P-State table not found (no NPDE section with 65-byte P-State records) - "
-            "this 30HX VBIOS has a different layout and needs a dedicated adapter"
-        )
-    raise SystemExit(f"ambiguous P-State table candidates: {[hex(c) for c in cands + hits]}")
 
 
 def checksum_segments(rom: bytes):
@@ -491,17 +453,19 @@ def build(stock_rom: bytes):
         if p + need > ROM_LEN:
             raise SystemExit(f"BIT token {name} data pointer 0x{p:x} out of range")
 
-    tmds_off = find_tmds_table(raw)
+    tmds_off, tmds_strict = find_tmds_table(raw)
     disp_off = find_display_table(raw, tmds_off)
-    dp_off = find_dp_table(raw)
+    dp_off, dp_mode = find_dp_table(raw)
     dcb_hdr, dcb_entries, conn_hdr, conn_entries, dcb_already = find_dcb_and_connector(raw)
-    prog_off = find_prog_entries(raw)
-    ps_off = find_pstate_records(raw)
     report["anchors"] = {
         "bit": raw.find(b"\xff\xb8BIT\x00"), "tmds": tmds_off, "display": disp_off, "dp": dp_off,
         "dcb": dcb_hdr, "dcb_entries": dcb_entries, "connector": conn_hdr, "connector_entries": conn_entries,
-        "prog": prog_off, "pstate": ps_off,
     }
+    report["tmds_anchor"] = "strict" if tmds_strict else "relaxed"
+    report["dp_anchor"] = dp_mode
+    if not tmds_strict:
+        report["warnings"].append("TMDS table matched by magic + DISPLAY adjacency (non-stock placeholder values); "
+                                  "relative calibration bytes overwritten")
 
     # 1. BIT token pointers to the (existing) display tables.
     put(p_tmds, b"\x00\x00", struct.pack("<H", tmds_off), "BIT TMDS ptr")
@@ -547,17 +511,34 @@ def build(stock_rom: bytes):
 
     # 5. TMDS table calibration fixes.
     for rel, old, new in TMDS_REL_PATCHES:
-        put(tmds_off + rel, bytes([old]), bytes([new]), "TMDS patch")
+        cur = raw[tmds_off + rel]
+        if cur == new:
+            report["already"] += 1
+        elif cur == old or not tmds_strict:
+            put_any(tmds_off + rel, bytes([new]), "TMDS patch")
+        else:
+            raise SystemExit(
+                f"[TMDS patch] @0x{tmds_off + rel:x}: unexpected byte 0x{cur:02x} "
+                f"(expected 0x{old:02x} or 0x{new:02x}) - unsupported VBIOS layout"
+            )
 
     # 6. DP table: header[11] and calibrated LEVELS table.
-    put(dp_off + DP_HDR11_REL, b"\x19", b"\x28", "DP_INFO hdr11")
-    put(dp_off + DP_LEVELS_REL, STOCK_DP_PLACEHOLDER, DP_LEVELS, "DP LEVELS")
+    cur = raw[dp_off + DP_HDR11_REL]
+    if cur == 0x28:
+        report["already"] += 1
+    elif cur == 0x19 or dp_mode == "magic":
+        put_any(dp_off + DP_HDR11_REL, b"\x28", "DP_INFO hdr11")
+    else:
+        raise SystemExit(f"[DP_INFO hdr11] @0x{dp_off + DP_HDR11_REL:x}: unexpected byte 0x{cur:02x} - "
+                         "unsupported VBIOS layout")
+    if dp_mode == "placeholder":
+        put(dp_off + DP_LEVELS_REL, STOCK_DP_PLACEHOLDER, DP_LEVELS, "DP LEVELS")
+    elif dp_mode == "done":
+        report["already"] += 1
+    else:
+        put_any(dp_off + DP_LEVELS_REL, DP_LEVELS, "DP LEVELS")
 
-    # 7. DP before_lt SOR_PLL script.
-    for rel, old_hex, new_hex, label in DP_SCRIPT_PATCHES:
-        put(dp_off + rel, bytes.fromhex(old_hex), bytes.fromhex(new_hex), label)
-
-    # 8. ENT PADCTL TX_PU entries 0x30/0x40/0x50 -> 0x20.
+    # 7. ENT PADCTL TX_PU entries 0x30/0x40/0x50 -> 0x20.
     padctl = 0
     for i in find_all(raw, PADCTL_PATTERN):
         hi = i + len(PADCTL_PATTERN)
@@ -575,28 +556,7 @@ def build(stock_rom: bytes):
         raise SystemExit("no ENT PADCTL TX_PU entries found - unsupported VBIOS layout")
     report["padctl_sites"] = padctl
 
-    # 9. PROG clock entries (value replaced regardless of the stock clock value).
-    for n in range(PROG_ENTRY_COUNT):
-        off = prog_off + n * PROG_ENTRY_STRIDE
-        if bytes(raw[off:off + 3]) == PROG_VALUES[n]:
-            report["already"] += 1
-        else:
-            put_any(off, PROG_VALUES[n], "PROG clock")
-
-    # 10. P-State[0/3/6]: full 65-byte reference records.
-    for idx, record in PSTATE_RECORDS.items():
-        off = ps_off + idx * PSTATE_RECORD_SIZE
-        cur = bytes(raw[off:off + PSTATE_RECORD_SIZE])
-        if cur == record:
-            report["already"] += 1
-            continue
-        if cur[0] != record[0]:
-            raise SystemExit(
-                f"[P-State[{idx}]] @0x{off:x}: unexpected header 0x{cur[0]:02x} - unsupported VBIOS layout"
-            )
-        put_any(off, record, f"P-State[{idx}]")
-
-    # 11. sum8 checksums for every modified segment.
+    # 8. sum8 checksums for every modified segment.
     fix_checksums(raw, touched, report)
 
     # Structural post-conditions.
@@ -670,7 +630,7 @@ def main() -> int:
     args.output.write_bytes(bytes(rom))
     print(f"wrote {args.output} ({len(rom)} bytes), SHA-256={digest}")
     if digest == TESTED_OUTPUT_SHA:
-        print("output matches the tested 90.16.58.00.21 override (585ecb87...)")
+        print("output matches the tested 90.16.58.00.21 override (8e958d28...)")
     else:
         print("output is adapted to this card's VBIOS (differs from the tested 90.16.58.00.21 override)")
     print("Never flash this image to SPI; it is only for the Windows `vbios` registry value.")

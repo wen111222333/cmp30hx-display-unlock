@@ -26,7 +26,7 @@ installed via rustup when missing.  Network access is required.
          dumper runs once before Windows, then run this installer again (or
          let the resume task do it).
   1. Validate the stock VBIOS and build the software override ROM
-     (vbios/build_30hx_display_vbios.py; pinned sha256 585ecb87...).
+     (vbios/build_30hx_display_vbios.py; tested sha256 8e958d28...).
   2. Extract the TU116 FWSEC from that ROM (efi/extract_fwsec.py; pinned
      f63a4c7b...).
   3. Download nv-uefi-unlocker (pinned release tag) and run its
@@ -134,9 +134,9 @@ try { Unregister-ScheduledTask -TaskName 'CMP30HX-DumpResume' -Confirm:$false -E
 $PinPayload = '46D7E34C6A2FF5F496B6454A0FDC9118231E5860EFE6784965D2DA25674BE267'
 $PinFwsec = 'F63A4C7BC41B197962B92855D871A1A1723EF37410582E5579504ED1DF00727B'
 $PinBooter = 'BE0E00CA9379023438AD6466D9D9F38B2C97F694D54D154553E46479EDC96AF0'
-$PinRom = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
+$PinRom = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
 $PinPayloadC = '46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267'
-$PinRomC = '585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd'
+$PinRomC = '8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee'
 $TestedEfiSha = 'F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3'
 
 function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -ForegroundColor Cyan }

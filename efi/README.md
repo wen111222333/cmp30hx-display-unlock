@@ -1,4 +1,4 @@
-﻿# Building the CMP 30HX (TU116) NOFLR display EFI
+# Building the CMP 30HX (TU116) NOFLR display EFI
 
 This directory contains a source patch against upstream
 [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker), plus small helpers
@@ -129,9 +129,11 @@ section 2 and the build above. The earlier non-optional build was 544,256 bytes
 policy and accepts `fwsec_40hx_prod.bin` by size (0x9df0) instead of a single
 pinned SHA-256, so a different 30HX VBIOS may supply its own TU116 FWSEC.
 `make_payload.py` reproduces the pinned payload `46d7e34c…` and
-`vbios/build_30hx_display_vbios.py` reproduces the pinned reference ROM
-`585ecb87…` from the 90.16.58.00.21 stock Option ROM (the builder is
-structure-driven and also accepts other 30HX VBIOS with the same layout).
+`vbios/build_30hx_display_vbios.py` produces `8e958d28…` (display tables
+only) from the 90.16.58.00.21 stock Option ROM; earlier builds also patched
+the DP before_lt script / PROG / P-State clock entries (`585ecb87…`) which
+made 120/144 Hz flicker. The builder is structure-driven and also accepts
+other 30HX VBIOS with the same layout.
 
 ## 4. Expected log sequence (ESP `\EFI\40HX\LOGS\L*.LOG`)
 
