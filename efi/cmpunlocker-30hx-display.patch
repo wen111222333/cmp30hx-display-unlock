@@ -1,8 +1,8 @@
 diff --git a/windows/efi-rust/app/prepare_assets.py b/windows/efi-rust/app/prepare_assets.py
-index 54c60ce..765cedf 100644
+index 54c60ce..b4de3ba 100644
 --- a/windows/efi-rust/app/prepare_assets.py
 +++ b/windows/efi-rust/app/prepare_assets.py
-@@ -10,16 +10,23 @@ import tempfile
+@@ -10,16 +10,26 @@ import tempfile
  import os
  
  PINS = {
@@ -17,11 +17,14 @@ index 54c60ce..765cedf 100644
 +    "booter_ucode_prod.bin": (0xe600, "be0e00ca9379023438ad6466d9d9f38b2c97f694d54d154553e46479edc96af0"),
      "gsp_rm_boot_dbg.bin": (0x20000, "fa43239bcee7b97ca62f007cc68487560a39e19f74f3dde7486db3f98df8e471"),
 -    "fwsec_40hx_prod.bin": (0x9df0, "4e39b01bf057d5f7e4a25567b6d3dbd0fd3d672a78e1a86f36d68e255558306c"),
-+    # EXPERIMENTAL 30HX (TU116) build: native TU116 FWSEC extracted from our
-+    # 30HX VBIOS 90.16.58.00.21 (identical 0x9df0 layout; SHA differs from 40HX).
-+    "fwsec_40hx_prod.bin": (0x9df0, "f63a4c7bc41b197962b92855d871a1a1723ef37410582e5579504ed1df00727b"),
      "bl_gsp_tu102.bin": (0x300, "f21f1cfbb8fffa8067685314367fc4c50f3f84dd99eda7c19db4292d9269b9d9"),
  }
++# TU116 FWSEC comes from the user's own 30HX VBIOS (extract_fwsec.py already
++# validated the FALCON descriptor).  The tested 90.16.58.00.21 blob is accepted
++# byte-for-byte; a different 30HX VBIOS may carry a different (still genuine)
++# 0x9df0-byte TU116 FWSEC, which is accepted by size so other 30HX cards work.
++FWSEC_TESTED_SHA256 = "f63a4c7bc41b197962b92855d871a1a1723ef37410582e5579504ed1df00727b"
++FWSEC_SIZE = 0x9df0
  ZERO_SHA256 = "6e1f97567bc75b7389782226c73d52c07ae51d04c00fc7df975e5ec325463262"
  BOOT_PREFIX_SHA256 = "de676bae28a480011d3d012db14bef539324e62a841a9627863c689bea168af3"
 -# The existing C loader patches these original TU102 SIG_PROD bytes at 0x8700.
@@ -31,7 +34,19 @@ index 54c60ce..765cedf 100644
  
  
  def prepare(inputs, output):
-@@ -35,20 +42,14 @@ def prepare(inputs, output):
+@@ -29,26 +39,26 @@ def prepare(inputs, output):
+         if len(blob) != size or hashlib.sha256(blob).hexdigest() != digest:
+             raise ValueError(f"Pinned input mismatch: {name}")
+         blobs[name] = blob
++    fwsec = (inputs / "fwsec_40hx_prod.bin").read_bytes()
++    if len(fwsec) != FWSEC_SIZE:
++        raise ValueError(
++            f"Pinned input mismatch: fwsec_40hx_prod.bin (expected {FWSEC_SIZE} bytes, got {len(fwsec)})"
++        )
++    blobs["fwsec_40hx_prod.bin"] = fwsec
+     # C embeds the full source file but copies only GSP_RM_BOOT_SIZE bytes.
+     # Verify the full input before deriving that exact runtime prefix.
+     boot = blobs["gsp_rm_boot_dbg.bin"][:0x6000]
      if hashlib.sha256(boot).hexdigest() != BOOT_PREFIX_SHA256:
          raise ValueError("GSP boot runtime prefix mismatch")
      blobs["boot_runtime.bin"] = boot

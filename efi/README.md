@@ -44,6 +44,10 @@ path:
   `core/src/fuse.rs` skips the Gen3 policy/TLS host stage (only the two
   display/fuse PLM gates are opened; Gen2-capable stock LCAP `0x00453d02` is
   kept, TLS untouched);
+- **multi-VBIOS FWSEC**: `prepare_assets.py` checks `fwsec_40hx_prod.bin` only
+  for the 0x9df0-byte size (the tested 90.16.58.00.21 blob hash is kept as a
+  reference constant); the FWSEC is still extracted from the user's own 30HX
+  VBIOS by `efi/extract_fwsec.py`;
 - **silent boot by default**: `unlock.rs` disables the UEFI console text at
   entry (the full log still goes to the ESP log file). Add `--console` to the
   boot entry's load options if you want the text output for debugging;
@@ -112,19 +116,22 @@ cargo +stable-x86_64-pc-windows-gnu build --locked --offline --release --target 
 ```
 
 Output: `target\x86_64-unknown-uefi\release\cmp40-unlock-full.efi` (tested
-build with the TPC.CFG option: 545,792 bytes, SHA-256
-`7C6A4E2A22FCD69A9CB6DDC4A597640E65B0B00605D03D278DB277E9EF78D471`;
+build: 545,792 bytes, SHA-256
+`F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3`;
 the PE header timestamp/build-id bytes differ slightly between rebuilds, so
 the hash may differ while the code is identical).
 
-Patch: `efi/cmpunlocker-30hx-display.patch` (66,332 bytes, sha256
-`E707CE8DE63FD36090087BEC8C996958839FC03835EB64E639452663FC56169D`) applied on
+Patch: `efi/cmpunlocker-30hx-display.patch` (67,142 bytes, sha256
+`E309A9DB0090C2BB1242790C4F0C59AE284760127C9DD76C331184889E969FF3`) applied on
 a clean `dcdf63d` checkout via `git apply`, with the three binary inputs from
 section 2 and the build above. The earlier non-optional build was 544,256 bytes
 (`15E8AC36…`); the current patch adds the `\EFI\40HX\TPC.CFG` core-unlock
-policy (see the bullet above). `make_payload.py` reproduces the pinned payload
-`46d7e34c…` and `vbios/build_30hx_display_vbios.py` reproduces the pinned ROM
-`585ecb87…`.
+policy and accepts `fwsec_40hx_prod.bin` by size (0x9df0) instead of a single
+pinned SHA-256, so a different 30HX VBIOS may supply its own TU116 FWSEC.
+`make_payload.py` reproduces the pinned payload `46d7e34c…` and
+`vbios/build_30hx_display_vbios.py` reproduces the pinned reference ROM
+`585ecb87…` from the 90.16.58.00.21 stock Option ROM (the builder is
+structure-driven and also accepts other 30HX VBIOS with the same layout).
 
 ## 4. Expected log sequence (ESP `\EFI\40HX\LOGS\L*.LOG`)
 

@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Install the CMP 30HX (TU116) NOFLR display unlock on Windows.
 
@@ -36,7 +36,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 
 $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
-$EfiSha = '7C6A4E2A22FCD69A9CB6DDC4A597640E65B0B00605D03D278DB277E9EF78D471'
+$EfiSha = 'F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3'
 $VbiosSha = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 
 function Find-Python {
@@ -98,8 +98,12 @@ $romOut = Join-Path $InstallDir '30hx-display-override-final.rom'
 & $py (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py') $StockVbios -o $romOut
 if ($LASTEXITCODE -ne 0) { throw 'VBIOS override build failed' }
 $gotRom = (Get-FileHash -LiteralPath $romOut -Algorithm SHA256).Hash
-if ($gotRom -ne $VbiosSha) { throw "built VBIOS override SHA $gotRom != $VbiosSha" }
-Write-Host "[+] vbios override built: $romOut sha256=$gotRom"
+if ((Get-Item -LiteralPath $romOut).Length -ne 327168) { throw "built VBIOS override has unexpected size $((Get-Item -LiteralPath $romOut).Length)" }
+if ($gotRom -eq $VbiosSha) {
+    Write-Host "[+] vbios override built: $romOut sha256=$gotRom (tested 90.16.58.00.21 override)"
+} else {
+    Write-Host "[+] vbios override built (adapted to this card's VBIOS): $romOut sha256=$gotRom"
+}
 
 # 3. Locate the GPU class key (PCI 10de:2189) and apply registry profile.
 $classRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'

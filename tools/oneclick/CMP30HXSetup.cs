@@ -481,7 +481,7 @@ class MainForm : Form
             statusLabel.ForeColor = Color.Firebrick;
             AppendLog("");
             AppendLog("========== INSTALL FAILED (exit " + exitCode + ") ==========");
-            AppendLog("常见原因：没有联网（Git/Python3/Rust 工具链会自动下载，需要网络）、VBIOS 不是 CMP 30HX 90.16.58.00.21。");
+            AppendLog("常见原因：没有联网（Git/Python3/Rust 工具链会自动下载，需要网络）、VBIOS 不是 CMP 30HX，或该 VBIOS 布局暂不支持（看上面日志里的锚点提示，例如 TMDS/DP table not found）。");
             btnOpenLog.Visible = true;
             btnLater.Text = "关闭";
             btnLater.Visible = true;

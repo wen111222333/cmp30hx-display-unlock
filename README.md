@@ -255,6 +255,12 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
 - 不要在持久注册表里放实验性高风险键；本方案只使用已验证的显示 profile 键。
 - 仅在一张 ASUS CMP 30HX（TU116-100，VBIOS `90.16.58.00.21`）上实测；
   其它板型/BIOS/驱动版本需自行验证。
+- **多 VBIOS 适配**：`vbios/build_30hx_display_vbios.py` 已改成**按结构定位**（解析 BIT token 找 TMDS/DISPLAY/DP 表，
+  用占位符/签名/邻接关系找 GPIO、DCB、Connector、DP 脚本、PADCTL、PROG 时钟、P-State 表；不再要求整包哈希等于
+  `90.16.58.00.21`），同布局的其他 30HX VBIOS 会自动生成对应的 override（校验块按 PCIR 镜像 + `VN` 段头重新计算）；
+  你的 `90.16.58.00.21` 输出仍严格等于 `585ecb87…`。EFI 的 FWSEC 也改为按 0x9df0 大小校验（从该卡自己的 VBIOS 提取）。
+  若某份 30HX VBIOS 的表格布局差异太大，脚本会明确报出找不到的锚点（例如 `TMDS table not found ... needs a dedicated adapter`），
+  不会写出坏镜像；把该 VBIOS 的 `.rom` 发来即可针对性加适配。
 - 驱动 621.72 的 GSP 模式未用于显示路径；本方案固定 CPU-RM（legacy）。
 - 仅 DP 输出经实体显示器验证；DVI 只做了 VBIOS 表补全，未实测。
 - 若 EFI 异常，固件会回落到 `BootOrder` 中的 Windows Boot Manager；也可在启动

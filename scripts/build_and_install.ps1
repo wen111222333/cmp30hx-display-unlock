@@ -36,7 +36,7 @@ installed via rustup when missing.  Network access is required.
   4. Build the 5-write V67 payload (efi/make_payload.py; pinned 46d7e34c...).
   5. Clone Cyridd/cmpunlocker at dcdf63d, apply efi/cmpunlocker-30hx-display.patch,
      install the Rust GNU UEFI toolchain if missing (via rustup), and build
-     cmp40-unlock-full.efi (545,792 bytes; the tested build is 7C6A4E2A...,
+     cmp40-unlock-full.efi (545,792 bytes; the tested build is F3132B44...,
      rebuilds differ only in PE header timestamp bytes).
   6. Run scripts/install_display.ps1 (ESP EFI, override ROM, registry profile,
      SYSTEM task, BootNext, post-install self-check).
@@ -137,7 +137,7 @@ $PinBooter = 'BE0E00CA9379023438AD6466D9D9F38B2C97F694D54D154553E46479EDC96AF0'
 $PinRom = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 $PinPayloadC = '46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267'
 $PinRomC = '585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd'
-$TestedEfiSha = '7C6A4E2A22FCD69A9CB6DDC4A597640E65B0B00605D03D278DB277E9EF78D471'
+$TestedEfiSha = 'F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3'
 
 function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host ('[+] ' + $m) -ForegroundColor Green }
@@ -358,20 +358,23 @@ function Mount-Esp {
     return (Test-Path "$Drive\")
 }
 
-$RawRomSha = '107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46'
+$VbiosBuilder = Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py'
 function Test-RawFlashDump([string]$Path) {
-    # True if the first 0x4FE00 bytes are the pinned stock Option ROM (dumper layout).
+    # True if the file contains a CMP 30HX Option ROM that the structural VBIOS
+    # patcher supports (any 30HX VBIOS with the standard TU116 table layout,
+    # not just the reference 90.16.58.00.21 image).  Uses the builder's --check
+    # mode, which parses the BIT/table anchors and patches in memory only.
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     try {
-        $fs = [IO.File]::OpenRead($Path)
-        try {
-            $buf = New-Object byte[] 0x4FE00
-            $n = $fs.Read($buf, 0, $buf.Length)
-        } finally { $fs.Close() }
-        if ($n -lt 0x4FE00) { return $false }
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try { $h = ($sha.ComputeHash($buf) | ForEach-Object { $_.ToString('x2') }) -join '' } finally { $sha.Dispose() }
-        return ($h -eq $RawRomSha)
+        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $out = & $py $VbiosBuilder $Path --check 2>&1
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        if ($code -ne 0) {
+            $out | Select-Object -Last 2 | ForEach-Object { Write-Host ("    " + $_) }
+            return $false
+        }
+        return $true
     } catch { return $false }
 }
 
@@ -527,13 +530,19 @@ Write-Host ("  work dir  : {0}" -f $WorkDir)
 Write-Host ("  python    : {0}" -f $py)
 
 # ---------- 1. VBIOS override ROM (validates the stock input, gives us a 327168-byte ROM) ----------
-Step '1/6 stock VBIOS -> override ROM (also validates the dump)'
+Step '1/6 stock VBIOS -> override ROM (structure-driven patch, validates the dump)'
 $romTmp = Join-Path $WorkDir '30hx-display-override-build.rom'
 # Also keep the validated stock Option ROM at C:\ProgramData\cmp-display\vbios.rom so
 # later installs/reinstalls need neither the original .rom file nor a VBIOS capture boot.
 $savedStock = 'C:\ProgramData\cmp-display\vbios.rom'
-Invoke-Stream { & $py (Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py') $StockVbios -o $romTmp --save-stock $savedStock } 'VBIOS override build'
-Assert-Sha $romTmp $PinRom 'override ROM'
+Invoke-Stream { & $py $VbiosBuilder $StockVbios -o $romTmp --save-stock $savedStock } 'VBIOS override build'
+if (-not (Test-Path -LiteralPath $romTmp)) { Die "VBIOS override was not written: $romTmp" }
+$romSha = (Get-FileHash -LiteralPath $romTmp -Algorithm SHA256).Hash
+if ($romSha -eq $PinRom) {
+    Ok ("override ROM sha256={0} (matches the tested 90.16.58.00.21 override)" -f $romSha.ToLower())
+} else {
+    Ok ("override ROM adapted to this card's VBIOS: sha256={0} (differs from the tested 90.16.58.00.21 override, structural checks passed)" -f $romSha.ToLower())
+}
 
 # ---------- 2. TU116 FWSEC from that ROM ----------
 Step '2/6 extract TU116 FWSEC'
@@ -541,7 +550,13 @@ $fwOut = Join-Path $WorkDir 'fwsec-extract'
 if (Test-Path -LiteralPath $fwOut) { Remove-Item -LiteralPath $fwOut -Recurse -Force }
 Invoke-Stream { & $py (Join-Path $repoRoot 'efi\extract_fwsec.py') $romTmp $fwOut } 'extract_fwsec.py'
 $fwsec = Join-Path $fwOut 'fwsec_50hx_prod.bin'
-Assert-Sha $fwsec $PinFwsec 'TU116 FWSEC'
+if (-not (Test-Path -LiteralPath $fwsec)) { Die "TU116 FWSEC missing: $fwsec" }
+$fwsecSha = (Get-FileHash -LiteralPath $fwsec -Algorithm SHA256).Hash
+if ($fwsecSha -eq $PinFwsec) {
+    Ok ("TU116 FWSEC sha256={0}" -f $fwsecSha.ToLower())
+} else {
+    Write-Warning ("TU116 FWSEC differs from the tested 90.16.58.00.21 one (got {0}); using the FWSEC extracted from this card's own VBIOS" -f $fwsecSha.ToLower())
+}
 
 # ---------- 3. nv-uefi-unlocker booter_load_tu11x.bin ----------
 Step '3/6 get TU116 Booter (nv-uefi-unlocker make-usbroot -Family 16)'
@@ -591,7 +606,7 @@ $payloadDst = Join-Path $unlockDir 'v67_payload.bin'
 Invoke-Stream { & $py (Join-Path $repoRoot 'efi\make_payload.py') -o $payloadDst } 'make_payload.py'
 Assert-Sha $payloadDst $PinPayload 'V67 payload'
 Copy-Item -LiteralPath $fwsec -Destination (Join-Path $unlockDir 'fwsec_40hx_prod.bin') -Force
-Assert-Sha (Join-Path $unlockDir 'fwsec_40hx_prod.bin') $PinFwsec 'fwsec_40hx_prod.bin'
+if ((Get-FileHash -LiteralPath (Join-Path $unlockDir 'fwsec_40hx_prod.bin') -Algorithm SHA256).Hash -ne $fwsecSha) { Die 'fwsec_40hx_prod.bin copy mismatch' }
 Invoke-Stream { & $py (Join-Path $repoRoot 'efi\extract_booter_from_btl1.py') $booterBtl $unlockDir } 'extract_booter_from_btl1.py'
 Assert-Sha (Join-Path $unlockDir 'booter_ucode_prod.bin') $PinBooter 'booter_ucode_prod.bin'
 
