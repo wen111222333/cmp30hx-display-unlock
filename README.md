@@ -170,6 +170,24 @@ Boot Manager 优先）；安装完自动跑一次自检（`-SkipVerify` 可跳�
 - 若 EFI 异常，固件会回落到 `BootOrder` 中的 Windows Boot Manager；也可在启动
   菜单选 Windows Boot Manager，或运行 `uefi_boot_helper.py --cancel-next`。
 
+## 相关项目（GitHub 上的 30HX 解锁工作）
+
+截至 2026-12-30 在 GitHub 搜索 `CMP 30HX` / `CMP30HX` / `30HX unlock` / `TU116 unlock` 的结果。
+社区项目大多做**算力 / 视频引擎 / Gen3 / ReBAR** 解锁；**专门做 30HX 显示输出（DP/HDMI）解锁**的目前只有本仓库。
+
+| 项目 | 做什么 | 与本仓库的关系 |
+|---|---|---|
+| [rommel193911-sudo/cmp30hx-unlocker](https://github.com/rommel193911-sudo/cmp30hx-unlocker) | “CMP 30HX Unlocker v1.1”：易失 UEFI 解锁 + Windows GUI 工具：PCIe 3.0 x16、NVDEC0/NVENC0、可选 8 GiB ReBAR、可选 24 SM TPC；不刷 VBIOS/OTP | 不做显示解锁。其 `CMP30HXUnlocker.exe --set-gen 3 --wait 30` 开机任务机制与本仓库 `CMP30HX-Gen3Speed`（`tools/gen3set/Gen3Set.cs`）相同；安装器会禁用它的旧任务 `CMP30HX-PCIe-Speed` |
+| [pw066750-dotcom/cmp30hx-tu116-unlock](https://github.com/pw066750-dotcom/cmp30hx-tu116-unlock) | ASUS CMP 30HX TU116 易失 fuse-shadow 实验：24 SM、NVDEC/NVENC、Gen2；明确注明 *display not unlocked* | 前作；本仓库在其基础上继续做显示解锁 |
+| [ngthaihoc/CMP30HXmodtoGEN2](https://github.com/ngthaihoc/CMP30HXmodtoGEN2) | 仿 CMP40HX-Unlock，将 30HX 改到/限制在 Gen2 以兼容驱动 | 与显示解锁无关 |
+| [e1magic/cmp30hx-cmp40hx-cmp50hx-unlock](https://github.com/e1magic/cmp30hx-cmp40hx-cmp50hx-unlock) | 30HX/40HX/50HX 的 PLM/SPEED/PCIe Gen2 解锁实验 | 实验性，非显示 |
+| [zhanbalao/CMP30HX-on-linux](https://github.com/zhanbalao/CMP30HX-on-linux) | Linux 下 30HX 解锁脚本（参考 NVIDIA-patcher 思路） | 非 Windows 显示 |
+| [dartraiden/NVIDIA-patcher](https://github.com/dartraiden/NVIDIA-patcher) | 矿卡通用补丁（P106/P104/CMP 等）；issue #638 含 30HX 视频引擎 fuse-shadow 资料 | 本仓库视频引擎影子寄存器清法的来源 |
+| [1922708082/90HX-Studio](https://github.com/1922708082/90HX-Studio) | CMP 全系（30HX/40HX/50HX/70HX/90HX/170HX）综合工具：UEFI/驱动/型号伪装/风扇/省电/恢复 | 综合工具，不含 30HX 显示表解锁 |
+| [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) | 通用 UEFI pre-driver 解锁器；`tu11x` 家族资源（其 README 注明 TU11x 路线是 RE-derived、未 field-proven） | 本仓库 Booter 资产与 V67 payload 语法的来源 |
+| [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) | CMP 40HX（TU106）解锁：Rust EFI、`40hxcore` RM escape 工具、Gen3 任务 | 本仓库 EFI 补丁的基线；`tools/gen3set` 的 RM escape 协议参考其 MIT 代码 |
+| [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) | CMP 40HX 显示输出解锁研究（显示 fuse 影子、注册表显示 profile 等） | 本仓库 30HX 显示/NOFLR 方案与 VBIOS 覆盖表的研究基础 |
+
 ## 许可与致谢
 
 Top-level license: GPL-2.0（与旧仓库一致，见 `LICENSE`）。详见
