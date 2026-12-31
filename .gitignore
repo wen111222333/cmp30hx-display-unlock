@@ -7,3 +7,5 @@
 !scripts/*.py
 # Rust build output
 target/
+
+scripts/verify-last.txt

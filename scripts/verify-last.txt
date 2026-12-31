@@ -1,9 +1,0 @@
-﻿CMP 30HX display unlock verification  2027-01-01 03:37:47
-GPU device      : OK (problem=)
-nvidia-smi      : Display Attached=Yes, Display Active=Enabled
-note: nvidia-smi "PCIe Generation Current: 1" on this card/driver is misleading;
-      the CUDA bandwidth below is the ground truth for the PCIe generation.
-PCIe bandwidth  : H2D 12.14 GB/s, D2H 12.63 GB/s -> Gen3 x16
-link note       : Gen3 x16 active (set by SYSTEM boot task CMP30HX-Gen3Speed; nvidia-smi Current/Device fields are misleading)
-CUDA integrity  : round-trip 256 MiB pattern PASS
-VERIFICATION: PASS
