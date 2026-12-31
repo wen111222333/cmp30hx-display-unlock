@@ -20,15 +20,15 @@ Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights
 | Collect reports / emergency restore | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE) |
 | Stress / power / link | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
 
-## Main work and innovations (focus)
+## Main work and innovations
 
-Building on the 40HX (TU106) NOFLR / display-unlock approach (the underlying EFI, Booter/TX assets and general ideas come from upstream; see Credits), this repository focuses on a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. The 40HX approach could not be used as-is; our main 30HX-specific adaptations were:
+Compared with the 40HX (TU106) scheme (the underlying EFI, Booter/TX assets and general ideas come from upstream; see Credits), the main difference on the 30HX (TU116) is that we skip the pre-handoff PCIe FLR and carry the volatile display state built in UEFI straight into the Windows driver. The 40HX NOFLR approach could not be copied as-is; the work centres on the **differences** below and a few simple **ideas**:
 
-- **2 MiB Booter staging window**: reduce the EFI Booter `IMAGE_BYTES` from `0x1bfadc8` to `0x200000` (window `[FB-6MiB, FB-1MiB)`), clear of the TU116 Windows driver ACR landing, so the driver initialises in the same boot without a FLR.
-- **Minimal 5-write volatile display-unlock payload**: `DEBUGCTRL_PLM`, `FLOORSWEEP_PLM`, `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`; gates are closed again before handoff; no fuse data is written.
-- **Display tables only, no clock tables**: the VBIOS override patches only BIT pointers, GPIO, DCB/Connector, TMDS, DP `header[11]` + `LEVELS` and `PADCTL`, keeping the stock 30HX PROG / P-State clocks (copying the 40HX clock / DP-script patches may cause occasional 120/144 Hz flicker — single-card A/B observation, limited evidence).
-- **Two-stage EFI Gen3**: `BOOTX64.EFI` runs the Gen3 stage (4-gate payload + GPU/root-port `LnkCtl2.TLS=3` + retrain poll + post-Gen3 FLR) and chains to `DISPLAY.EFI` (NOFLR display unlock, TLS re-applied) -> Windows. The 4-gate payload has the same layout / SHA-256 `56e5addb…` as community tools; splitting into two stages keeps both Gen3 and the NOFLR display unlock.
-- **Supporting tooling**: structure-driven VBIOS patcher, one-click GUI, Check-And-Fix, Emergency-Restore, stress / power / link switching, boot health log, etc. (see below).
+- **Different: the Booter staging window must clear the TU116 ACR landing** — 40HX uses `IMAGE_BYTES = 0x1bfadc8` (window `[FB-32MiB, FB-1MiB)`), which on the 30HX overlaps where the TU116 Windows driver places its ACR; the leftover WPR blocks it and the same-boot driver init fails (Code 43). Here it is reduced to `0x200000` (2 MiB, `[FB-6MiB, FB-1MiB)`), so the driver initialises in the same boot without a FLR.
+- **Idea: only five volatile privileged writes** — open `DEBUGCTRL_PLM` / `FLOORSWEEP_PLM`, write `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`, then close the gates before handoff; no fuse data is written, yet the unlocked state survives into Windows without a FLR.
+- **Different: display tables only, no clock tables** — 40HX needs rebuilt PROG / P-State clocks and DP script patches; the stock 30HX clock tables are usable, and copying those patches may cause occasional 120 / 144 Hz flicker (single-card A/B, limited evidence), so only BIT pointers, GPIO, DCB/Connector, TMDS, DP `header[11]` + `LEVELS` and `PADCTL` are patched.
+- **Idea: two-stage EFI to keep both Gen3 and the NOFLR display** — the Gen3 stage needs a post-Gen3 FLR for cleanup, while the display unlock must not FLR; so `BOOTX64.EFI` (Gen3 stage) → `DISPLAY.EFI` (NOFLR display stage, re-applying TLS while the gates are still open) → Windows. The 4-gate payload has the same layout as community tools (SHA-256 `56e5addb…`).
+- **Tooling**: structure-driven VBIOS patcher, one-click GUI, Check-And-Fix / Emergency-Restore / stress / power / link switching / boot health — engineering work to make the ideas above rollback-able and diagnosable.
 
 Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
 
