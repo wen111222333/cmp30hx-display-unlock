@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 One-click build + install for the CMP 30HX (TU116) NOFLR display unlock.
 
@@ -348,6 +348,7 @@ function Initialize-Rust {
     $script:rustReady = $true
 }
 
+$script:EspAddedPaths = @()
 function Mount-Esp {
     param([string]$Drive = 'Q:')
     if (Test-Path "$Drive\") { return $true }
@@ -355,8 +356,26 @@ function Mount-Esp {
     if (-not $esp) { return $false }
     $esp | Add-PartitionAccessPath -AccessPath "$Drive\" -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
-    return (Test-Path "$Drive\")
+    if (Test-Path "$Drive\") {
+        if ($script:EspAddedPaths -notcontains $Drive) { $script:EspAddedPaths += $Drive }
+        return $true
+    }
+    return $false
 }
+function Dismount-EspAdded {
+    # Release only the drive letters this script added, so the EFI System
+    # Partition does not stay visible as Q: in Explorer (and other tools can
+    # mount the ESP themselves).
+    foreach ($d in @($script:EspAddedPaths)) {
+        $dl = $d.TrimEnd(':', '\')
+        try {
+            $p = Get-Partition -DriveLetter $dl -ErrorAction SilentlyContinue
+            if ($p) { Remove-PartitionAccessPath -InputObject $p -AccessPath "$dl`:\" -ErrorAction SilentlyContinue }
+        } catch { }
+    }
+    $script:EspAddedPaths = @()
+}
+trap { Dismount-EspAdded; throw }
 
 $VbiosBuilder = Join-Path $repoRoot 'vbios\build_30hx_display_vbios.py'
 function Test-RawFlashDump([string]$Path) {
@@ -519,6 +538,7 @@ if (-not $EnsureToolsOnly -and $AutoDump -and -not $StockVbios) {
             Write-Host '  After the reboot, run the installer again to finish.' -ForegroundColor Yellow
         }
         Write-Host '==============================================================' -ForegroundColor Yellow
+        Dismount-EspAdded
         exit $DumpExitCode
     }
 }
@@ -633,6 +653,7 @@ Copy-Item -LiteralPath $efiOut -Destination (Join-Path $WorkDir 'cmp40-unlock-fu
 Ok ("EFI built: {0}" -f (Join-Path $WorkDir 'cmp40-unlock-full-built.efi'))
 
 if ($SkipInstall) {
+    Dismount-EspAdded
     Write-Host ''
     Write-Host ("Done (build only). EFI: {0}" -f $efiOut)
     exit 0
@@ -654,4 +675,5 @@ Write-Host ''
 Write-Host 'All done. Reboot now; the display EFI runs before Windows and unlocks the GPU.' -ForegroundColor Green
 Write-Host 'After the reboot verify with:'
 Write-Host '  powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1'
+Dismount-EspAdded
 exit 0

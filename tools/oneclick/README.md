@@ -1,4 +1,4 @@
-# CMP30HX-Setup.exe (double-click GUI installer)
+# CMP30HX-Setup.exe (double-click GUI installer, v1.0.0)
 
 `CMP30HX-Setup.exe` (repository root) is the "open and go" installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -7,29 +7,42 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 ## What it does when you double-click it
 
 1. UAC prompt (`requireAdministrator` manifest).
-2. Finds a stock CMP 30HX VBIOS dump automatically: `*30hx*.rom` /
-   `*30hx*.bin` / `*90.16.58*.rom` next to the exe, in the parent folder,
-   Desktop, Documents (recursive) or Downloads; override/variant/backup names
-   are skipped. If none or several are found, a file dialog opens.
-3. Runs `scripts\build_and_install.ps1 -StockVbios <file>` with the output
-   streamed into the window (and to
-   `C:\ProgramData\cmp-display\work\setup-gui-<timestamp>.log`).
-4. On success shows a green summary with buttons **立即重启 / 稍后重启**; on
-   failure shows the exit code, common causes and a button to open the log.
+2. Looks for a stock VBIOS dump (`*30hx*.rom` / `*30hx*.bin` / `*90.16.58*.rom`
+   next to the exe, parent folder, Desktop, Documents, Downloads; also
+   `C:\ProgramData\cmp-display\vbios.rom`; override/variant/backup names are
+   skipped). **No file needed**: if nothing suitable is found it captures the
+   VBIOS from the card (`-AutoDump`: `VbiosGrab` in Windows, fallback one reboot
+   with `VBIOSDUMP.EFI` and automatic `--resume`).
+3. If **开核：同时解锁 TPC/SM** (default checked) is on, shows the **开核提醒**
+   confirmation first; answering No installs with the stock 22 SM
+   (`-NoTpcUnlock`). It is skipped for `--no-tpc`, `--yes` and `--resume`.
+4. Runs `scripts\build_and_install.ps1` with the output streamed into the window
+   (and to `C:\ProgramData\cmp-display\work\setup-gui-<timestamp>.log`).
+5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
+   the exit code, common causes and a button to open the log.
 
-You can also drag a `.rom` file onto `CMP30HX-Setup.exe` (or pass it as the
-first argument) to skip the auto-search.
+Other controls: **恢复原状（卸载）** (bottom right) runs
+`scripts\uninstall_display.ps1` and offers a reboot; **打开日志文件** opens the
+current log.
+
+## Command line
+
+```text
+CMP30HX-Setup.exe [<vbios.rom>]     drag a rom / pass the path to skip auto-find
+CMP30HX-Setup.exe --no-tpc          uncheck and skip the TPC/SM core unlock
+CMP30HX-Setup.exe --uninstall       start in restore mode (uninstall_display.ps1)
+CMP30HX-Setup.exe --uninstall --yes no confirmation dialog
+CMP30HX-Setup.exe --resume          used by the one-shot CMP30HX-DumpResume task
+```
 
 ## Requirements (same as the script)
 
 Windows 10/11 with .NET Framework 4.x (built in), internet access, NVIDIA
-driver installed, and a CMP 30HX (`10de:2189`, stock VBIOS `90.16.58.00.21`)
-with its own VBIOS dump.  **Git and Python 3 do not need to be preinstalled**:
-if missing, `build_and_install.ps1` downloads PortableGit (git-for-windows
-GitHub release) and the Python 3.12.10 embeddable package into
-`C:\ProgramData\cmp-display` (`PortableGit\`, `python\`); the Rust GNU UEFI
-toolchain is installed via rustup when missing; `nv-uefi-unlocker` and crates
-are downloaded on first run.
+driver installed, and a CMP 30HX (`10de:2189`). A VBIOS dump is optional
+(auto-captured). **Git, Python 3 and the Rust UEFI toolchain do not need to be
+preinstalled**: `build_and_install.ps1` downloads/installs what is missing under
+`C:\ProgramData\cmp-display`; `nv-uefi-unlocker` and crates are downloaded on
+first run.
 
 ## Build
 
@@ -40,6 +53,12 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
   /out:..\..\CMP30HX-Setup.exe CMP30HXSetup.cs
 ```
 
-Tested on the test machine (2026-12-30): double-click -> auto-picked
-`30hx-stock-90.16.58.00.21.rom` -> full build + install in ~40 s ->
-`VERIFICATION: PASS`, log `setup-gui-*.log` contains `INSTALL COMPLETE`.
+Change the version string in `CMP30HXSetup.cs` (`title.Text`, currently
+`… v1.0.0`) and `CHANGELOG.md` when releasing.
+
+## Tested
+
+2026-12-31 on the test machine: VBIOS auto-grab in Windows and UEFI-dump
+fallback, 开核 on/off (`tpc_unlk=1 sms=24` / `tpc_unlk=0 sms=22`), structure
+adaptation from GPU-Z / nvflash / raw dumps, restore (`--uninstall`), and
+`VERIFICATION: PASS`.

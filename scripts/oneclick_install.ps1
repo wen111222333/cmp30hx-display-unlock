@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Double-click one-click installer for the CMP 30HX (TU116) display unlock.
 

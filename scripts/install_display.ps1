@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Install the CMP 30HX (TU116) NOFLR display unlock on Windows.
 
@@ -63,14 +63,19 @@ if (-not (Test-Path -LiteralPath $StockVbios)) { throw "stock VBIOS not found: $
 
 New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'backup') | Out-Null
 
-# 1. Mount ESP if needed and copy the EFI.
+# 1. Mount ESP if needed and copy the EFI.  The drive letter is released in the
+#    finally block below when this script added it, so Explorer does not keep
+#    showing the EFI System Partition as Q: (or block other tools from mounting it).
+$espAdded = $false
 if (-not (Test-Path "$EspDrive\")) {
     $esp = Get-Partition | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | Select-Object -First 1
     if (-not $esp) { throw 'EFI System Partition not found' }
     $esp | Add-PartitionAccessPath -AccessPath "$EspDrive\" -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
+    if (Test-Path "$EspDrive\") { $espAdded = $true }
 }
 if (-not (Test-Path "$EspDrive\")) { throw "ESP drive $EspDrive not accessible" }
+try {
 New-Item -ItemType Directory -Force -Path "$EspDrive\EFI\30HX" | Out-Null
 Copy-Item -LiteralPath $EfiPath -Destination "$EspDrive\EFI\30HX\BOOTX64.EFI" -Force
 $gotEfi = (Get-FileHash "$EspDrive\EFI\30HX\BOOTX64.EFI" -Algorithm SHA256).Hash
@@ -225,3 +230,12 @@ Write-Host '  * If the newest EFI log has no HANDOFF_READY, the task skips armin
 Write-Host '    after fixing the EFI run "python C:\ProgramData\cmp-display\display_bootnext_arm.py" manually.'
 Write-Host '  * After the reboot run: powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1'
 Write-Host 'Rollback: run uninstall_display.ps1 (elevated), then reboot.'
+} finally {
+    if ($espAdded) {
+        try {
+            $p = Get-Partition -DriveLetter ($EspDrive.TrimEnd(':', '\')) -ErrorAction SilentlyContinue
+            if ($p) { Remove-PartitionAccessPath -InputObject $p -AccessPath "$EspDrive\" -ErrorAction SilentlyContinue }
+        } catch { }
+        Write-Host "[+] ESP drive letter $EspDrive released"
+    }
+}

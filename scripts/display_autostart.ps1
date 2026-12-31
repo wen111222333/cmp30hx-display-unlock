@@ -30,9 +30,13 @@ function Find-EspLogDir {
     foreach ($letter in @('Q', 'R', 'S', 'T')) {
         $existing = Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue
         if ($existing -and ($existing.DiskNumber -ne $esp.DiskNumber -or $existing.PartitionNumber -ne $esp.PartitionNumber)) { continue }
+        $had = [bool](Test-Path -LiteralPath "${letter}:\")
         try { $esp | Add-PartitionAccessPath -AccessPath "${letter}:\" -ErrorAction SilentlyContinue | Out-Null } catch {}
         Start-Sleep -Milliseconds 300
-        if (Test-Path -LiteralPath "${letter}:\EFI\40HX\LOGS") { return "${letter}:\EFI\40HX\LOGS" }
+        if (Test-Path -LiteralPath "${letter}:\EFI\40HX\LOGS") {
+            if (-not $had) { $script:EspMountedLetter = $letter }
+            return "${letter}:\EFI\40HX\LOGS"
+        }
     }
     return $null
 }
@@ -62,6 +66,15 @@ try {
     }
 } catch {
     Log ("WARN: EFI-log guard error: {0}" -f $_.Exception.Message)
+}
+# Release the drive letter again if this run mounted the ESP only to read its logs.
+if ($script:EspMountedLetter) {
+    $ml = $script:EspMountedLetter
+    try {
+        $p = Get-Partition -DriveLetter $ml -ErrorAction SilentlyContinue
+        if ($p) { Remove-PartitionAccessPath -InputObject $p -AccessPath "${ml}:\" -ErrorAction SilentlyContinue }
+    } catch {}
+    $script:EspMountedLetter = $null
 }
 if (-not $guardOk) { exit 0 }
 

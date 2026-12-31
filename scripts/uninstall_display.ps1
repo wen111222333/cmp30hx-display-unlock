@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Rollback the CMP 30HX NOFLR display unlock installation.
 Run from an elevated PowerShell (or click "恢复原状（卸载）" in CMP30HX-Setup.exe,
@@ -87,13 +87,18 @@ if ($classKey) {
 }
 
 # 4. Remove our files from the ESP (unlock EFI + the VBIOS dumper fallback files).
+#    If this script mounts the ESP to a drive letter, release that letter again
+#    at the end (finally block) so Explorer does not keep showing it.
+$espAdded = $false
 if (-not (Test-Path "$EspDrive\")) {
     $esp = Get-Partition | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | Select-Object -First 1
     if ($esp) {
         $esp | Add-PartitionAccessPath -AccessPath "$EspDrive\" -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 500
+        if (Test-Path "$EspDrive\") { $espAdded = $true }
     }
 }
+try {
 $espDir = "$EspDrive\EFI\30HX"
 if (Test-Path $espDir) {
     foreach ($f in 'BOOTX64.EFI', 'VBIOSDUMP.EFI', 'VBIOSDUMP.TXT', 'VBIOS_RAW.ROM') {
@@ -125,3 +130,12 @@ Write-Host ''
 Write-Host 'Uninstall complete. Reboot to return to the previous GPU state.'
 Write-Host 'Kept: C:\ProgramData\cmp-display\vbios.rom (your stock VBIOS backup) and tool/build caches,'
 Write-Host 'so CMP30HX-Setup.exe can reinstall later without a VBIOS file or a capture.'
+} finally {
+    if ($espAdded) {
+        try {
+            $p = Get-Partition -DriveLetter ($EspDrive.TrimEnd(':', '\')) -ErrorAction SilentlyContinue
+            if ($p) { Remove-PartitionAccessPath -InputObject $p -AccessPath "$EspDrive\" -ErrorAction SilentlyContinue }
+        } catch { }
+        Write-Host "[+] ESP drive letter $EspDrive released"
+    }
+}

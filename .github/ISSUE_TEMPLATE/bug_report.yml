@@ -1,0 +1,63 @@
+name: 问题反馈 / Bug report
+description: 安装或使用 CMP 30HX 显示解锁时遇到问题
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为了让作者能直接定位问题，请尽量把下面的信息填全。
+        安装器出问题时请点“打开日志文件”，把 `setup-gui-*.log` 最后 50 行贴上来。
+  - type: input
+    id: gpu
+    attributes:
+      label: 显卡品牌 / 型号
+      placeholder: 例如 ASUS CMP 30HX 6GB（RainCandy）
+    validations:
+      required: true
+  - type: input
+    id: vbios
+    attributes:
+      label: VBIOS 版本
+      description: GPU-Z 里显示的 VBIOS Version，或日志里的版本号
+      placeholder: 例如 90.16.58.00.21
+  - type: input
+    id: driver
+    attributes:
+      label: 驱动版本 / Windows 版本
+      placeholder: 例如 621.72 / Windows 11 23H2
+  - type: input
+    id: board
+    attributes:
+      label: 主板型号
+      placeholder: 例如 MSI H81M-E33
+  - type: dropdown
+    id: tpc
+    attributes:
+      label: 是否勾选了“开核”
+      options:
+        - 开了（默认）
+        - 没开
+        - 不确定
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象与复现步骤
+      description: 做了什么、看到什么（显示器不亮 / 安装报错 / 闪屏 / Gen3 没成功等）
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 日志（最后 50 行）
+      description: 安装日志 `C:\ProgramData\cmp-display\work\setup-gui-*.log`；Gen3 问题请看 `gen3-set.log`；自检结果看 `verify-last.txt`
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 已确认
+      options:
+        - label: 我使用的是 Releases 里的最新版（不是旧网盘包）
+          required: true
+        - label: 我已看过 README 的常见问题
+          required: true

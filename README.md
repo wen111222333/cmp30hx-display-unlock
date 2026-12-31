@@ -7,10 +7,15 @@
 
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white)
 ![GPU](https://img.shields.io/badge/GPU-TU116%20%C2%B7%2010de%3A2189-76B900?logo=nvidia&logoColor=white)
+![Version](https://img.shields.io/badge/version-v1.0.0-2ea44f)
 ![License](https://img.shields.io/badge/License-GPL--2.0-blue)
 ![Status](https://img.shields.io/badge/Status-test%20build-orange)
 
+**[⬇️ 下载最新版](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest)** · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/wen111222333/cmp30hx-display-unlock/issues)
+
 </div>
+
+> 📌 **源头声明**：本仓库是 CMP 30HX（TU116，`10de:2189`）**显示输出解锁（DP / DVI）+ 一键安装 + VBIOS 自动适配**的源仓库。网盘转载、二次打包请以本仓库 Releases 为准，并核对发布页里的 SHA-256。
 
 > ⚠️ **个人测试版**：只在一张 ASUS CMP 30HX（VBIOS `90.16.58.00.21`）上完整实测，不代表所有品牌 / 主板 / 驱动都能用；其他 VBIOS 只是按结构自动适配，没有逐一实测。有风险，出问题自己承担。不刷 BIOS、不改硬件，装好后可随时“恢复原状”。
 
@@ -106,6 +111,22 @@ GPU 省电频率和加速频率切换时显示链路短暂失锁。把显卡锁�
 
 点“打开日志文件”看最后几行。常见原因：没联网、杀毒拦截临时驱动（会自动改用重启抓取）、VBIOS 不是 30HX。全程不写闪存、不写熔丝，重启只会回到 Windows，不会变砖。
 </details>
+
+---
+
+## 🧭 与其它 30HX 工具的关系
+
+本仓库专注 **30HX 的显示输出解锁**（矿卡原厂 VBIOS 删空了显示表），并把所需环节做成一键包；底层 UEFI 解锁引擎来自社区的开源项目，与其它 30HX 工具是互补关系：
+
+| 项目 | 侧重 | 与本仓库的关系 |
+|---|---|---|
+| **本仓库** | 30HX 显示解锁（DP/DVI）+ 一键安装 + VBIOS 自动适配 + 高刷/闪屏修复 | 显示解锁的源头实现，持续维护 |
+| [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) | 通用 UEFI 解锁引擎（SS / ReBAR / GPC-TPC） | 底层引擎，本仓库 UEFI 层基于它 |
+| [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) | CMP 40HX 解锁（PCIe / 开核 / 显示） | EFI 补丁与显示解锁思路来源 |
+| [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) | CMP 40HX 显示解锁研究 | BootNext 持久化思路来源 |
+| [rommel193911-sudo/cmp30hx-unlocker](https://github.com/rommel193911-sudo/cmp30hx-unlocker) | 30HX 的 PCIe Gen3 / ReBAR / NVDEC / 动态开核（单文件） | 互补：它不做显示输出，显示解锁用本仓库 |
+
+详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ---
 

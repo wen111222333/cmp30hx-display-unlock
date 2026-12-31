@@ -7,70 +7,59 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 
 | file | purpose |
 |---|---|
-| `../CMP30HX-Setup.exe` | **double-click GUI installer (recommended)**: auto-elevates, auto-finds the stock VBIOS (`*30hx*.rom` / `*90.16.58*.rom` in exe dir/parent/Desktop/Documents/Downloads) or shows a file dialog, streams the build+install log, then offers 立即重启 / 稍后重启; source `../tools/oneclick/CMP30HXSetup.cs` |
-| `../OneClick-Install.cmd` | console double-click entry (root): runs `oneclick_install.ps1`; pick VBIOS in the file dialog, build + install, offers reboot |
-| `oneclick_install.ps1` | self-elevating wrapper: VBIOS file dialog (or `-StockVbios`), runs `build_and_install.ps1`, tees log to `C:\ProgramData\cmp-display\work\oneclick-*.log`, asks `Reboot now? [Y/n]`; `-NoRebootPrompt` for scripted runs |
-| `build_and_install.ps1` | one-click: stock VBIOS -> override ROM + FWSEC -> nv-uefi-unlocker Booter -> payload -> clone cmpunlocker at dcdf63d + patch -> Rust toolchain + cargo build -> `install_display.ps1` (self-elevates, ~60 s warm) |
-| `install_display.ps1` | one-shot installer: ESP EFI copy, VBIOS override build, registry profile, SYSTEM task, arm BootNext |
-| `uninstall_display.ps1` | rollback: removes task, clears BootNext/BootOrder slot, removes registry values (restores backup), removes ESP EFI |
-| `display_autostart.ps1` | SYSTEM AtStartup wrapper: checks the newest ESP EFI log, prunes old EFI logs (keeps 20), calls `display_bootnext_arm.py`, logs to `C:\ProgramData\cmp-display\display-autostart.log` |
+| `../CMP30HX-Setup.exe` | **double-click GUI installer (recommended)**: auto-elevates, finds a VBIOS dump or captures one automatically, optional 开核 (TPC/SM) checkbox with confirmation, streams the build+install log, offers 立即重启 / 稍后重启, and has a 恢复原状（卸载） button; source `../tools/oneclick/CMP30HXSetup.cs` |
+| `../OneClick-Install.cmd` | console double-click entry: runs `oneclick_install.ps1` (auto VBIOS capture, `-NoTpcUnlock` supported) |
+| `oneclick_install.ps1` | self-elevating console wrapper: runs `build_and_install.ps1` (with `-StockVbios` or `-AutoDump`), tees log to `C:\ProgramData\cmp-display\work\oneclick-*.log`, asks `Reboot now? [Y/n]`; `-NoRebootPrompt`, `-NoTpcUnlock` |
+| `build_and_install.ps1` | one-click build + install: stock VBIOS or `-AutoDump` (VbiosGrab in Windows, fallback UEFI dumper + one-shot `CMP30HX-DumpResume` resume) -> structure-driven override ROM + FWSEC -> EFI build -> `install_display.ps1`; options `-StockVbios`, `-AutoDump`, `-NoTpcUnlock`, `-SkipInstall`, `-SkipVerify`, `-WorkDir`, `-ForceRebuild` |
+| `install_display.ps1` | one-shot installer: EFI copy to ESP, `\EFI\40HX\TPC.CFG` policy, VBIOS override, registry profile, SYSTEM startup task (`CMP30HX-DisplayBootNext`), Gen3 task (`CMP30HX-Gen3Speed`), arms BootNext; releases the ESP drive letter again if it mounted one |
+| `uninstall_display.ps1` | rollback: removes tasks (DisplayBootNext / Gen3Speed / DumpResume / MaxPerf), releases the clock lock (`nvidia-smi -rgc`), removes registry values (restores backup), removes ESP EFI + dumper files + `TPC.CFG`, clears BootNext; releases the ESP drive letter it mounted |
+| `display_autostart.ps1` | SYSTEM AtStartup task: reads the newest ESP EFI log, prunes old EFI logs (keeps 20), calls `display_bootnext_arm.py`; mounts the ESP only if needed and releases that drive letter afterwards |
 | `display_bootnext_arm.py` | arms one-shot `BootNext` for the `CMP30HX NOFLR Display` EFI slot and keeps that slot out of `BootOrder` (`--uninstall` clears it) |
 | `uefi_boot_helper.py` | NVRAM BootNext/BootOrder helper (from cat3399/cmp40hx-display-unlock, MIT) |
 | `verify_display.ps1` | post-install / post-reboot verification: device OK, `Display Active: Enabled`, PCIe Gen3 x16 via CUDA bandwidth; writes `verify-last.txt`, exit 0=PASS / 2=FAIL |
 | `pcie_bw_test.py` | CUDA pinned-memory bandwidth + integrity check used by `verify_display.ps1` (Gen3 x16 ~12 GB/s) |
+| `performance_mode.ps1` | optional: registers SYSTEM task `CMP30HX-MaxPerf` (`nvidia-smi -lgc 1500,2100`) to stop idle/app-open display flicker; `-Disable` removes the task and runs `-rgc` |
 
 ## Install
 
-### One-click (build + install)
+### One-click (recommended)
 
-Requires admin rights and network access. The script self-elevates and
-installs anything missing automatically: Git (PortableGit from the
-git-for-windows GitHub release) and Python 3 (python.org 3.12.10 embeddable
-package) go to `C:\ProgramData\cmp-display` (`PortableGit\`, `python\`), the
-Rust `stable-x86_64-pc-windows-gnu` toolchain (with target
-`x86_64-unknown-uefi`) is installed via rustup, `nv-uefi-unlocker v2.3.0-rc5`
-is downloaded, then everything is built and installed:
+Double-click `CMP30HX-Setup.exe` (or `OneClick-Install.cmd` for the console
+version). No VBIOS file is required: the installer looks for one, otherwise it
+captures the VBIOS from the card (`VbiosGrab` inside Windows; fallback: one
+reboot with `VBIOSDUMP.EFI` and an automatic `--resume`).
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1 `
-    -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
-```
+Requires admin rights and network access. Missing tools are installed
+automatically under `C:\ProgramData\cmp-display` (PortableGit, Python 3
+embeddable, Rust GNU UEFI toolchain via rustup, `nv-uefi-unlocker` inputs).
 
-Work dir: `C:\ProgramData\cmp-display\build` (~115 MB: cmpunlocker clone with
-cargo target, nv-uefi-unlocker zip/extracted inputs, extracted FWSEC/ROM).
-Options: `-WorkDir`, `-BooterBtl1 <booter_load_tu11x.bin>` (skip the download),
-`-SkipInstall` (build only), `-SkipVerify`, `-ForceRebuild`.
-
-### Manual (build first, then install)
-
-1. Build the EFI (`..\efi\README.md`) -> `cmp40-unlock-full.efi`.
-2. Get your own stock CMP 30HX VBIOS dump (`90.16.58.00.21`, full 1,047,040 B
-   dump or 327,168 B Option ROM copy).
-3. Run (elevated):
+Console equivalent:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install_display.ps1 `
-    -EfiPath <path>\cmp40-unlock-full.efi `
-    -StockVbios <path>\30hx-stock-90.16.58.00.21.rom
+powershell -ExecutionPolicy Bypass -File .\oneclick_install.ps1                 # auto VBIOS
+powershell -ExecutionPolicy Bypass -File .\oneclick_install.ps1 -NoTpcUnlock    # keep stock 22 SM
 ```
 
-The installer:
+### Manual build + install
 
-- copies the EFI to `<ESP>\EFI\30HX\BOOTX64.EFI`;
-- builds and SHA-checks `C:\ProgramData\cmp-display\30hx-display-override-final.rom`;
-- backs up the GPU class key to `C:\ProgramData\cmp-display\backup\reg-before-display.reg`;
-- sets the registry profile (see `../README.md`);
-- registers the `SYSTEM` AtStartup task `CMP30HX-DisplayBootNext`;
-- copies `verify_display.ps1` + `pcie_bw_test.py` to `C:\ProgramData\cmp-display`;
-- arms one-shot `BootNext` for the next boot;
-- runs the post-install self-check (`-SkipVerify` skips it). Before the first
-  reboot the check can legitimately show FAIL; run it again after the reboot:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1 -StockVbios <你的.rom>
+# or: ... -AutoDump
+```
+
+Work dir: `C:\ProgramData\cmp-display\build`. Reboot after installing, then:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
 ```
 
-Reboot after installing. Connect the monitor to the 30HX DisplayPort (J1).
+## ESP drive letter handling
+
+The ESP has no drive letter by default. Scripts mount it as `Q:` only when
+needed (read EFI logs, copy/remove EFI files, read a dump) and release **only
+the letter they added themselves** when done, so Explorer does not keep showing
+the EFI System Partition and other tools can mount it. A reboot task never
+leaves `Q:` behind.
 
 ## Why the startup task is needed
 
@@ -81,22 +70,9 @@ first), and the SYSTEM startup task re-arms `BootNext` for the next boot after
 every successful boot. If the EFI ever fails it returns control to firmware,
 which falls through to Windows Boot Manager in `BootOrder`.
 
-## Failure guard and EFI log pruning
-
-Each boot the task reads the newest `\EFI\40HX\LOGS\L*.LOG` on the ESP:
-
-- contains `HANDOFF_READY` -> normal: arm `BootNext` for the next boot;
-- missing `HANDOFF_READY` (failed/aborted EFI run) -> the task logs
-  `SKIP arm: ...` and leaves `BootNext` unchanged, so a broken EFI cannot loop
-  on every boot (the next boot goes straight to Windows Boot Manager). After
-  fixing the EFI, re-arm manually with
-  `python C:\ProgramData\cmp-display\display_bootnext_arm.py` (or rerun
-  `install_display.ps1`);
-- old EFI logs beyond the newest 20 are deleted (the ESP keeps only the recent
-  history).
-
-The task never touches BootOrder or any GPU state; it only reads the ESP logs
-and writes the `BootNext` NVRAM variable.
+Failure guard: each boot the task checks the newest `\EFI\40HX\LOGS\L*.LOG`.
+Without `HANDOFF_READY` it skips arming (`SKIP arm: ...`) so a broken EFI
+cannot loop; old logs beyond the newest 20 are pruned.
 
 ## Rollback
 
@@ -104,6 +80,6 @@ and writes the `BootNext` NVRAM variable.
 powershell -ExecutionPolicy Bypass -File .\uninstall_display.ps1
 ```
 
-Then reboot. If the machine ever fails to boot after an experiment, power off
-and use the firmware boot menu (F11) to pick **Windows Boot Manager**, or from
-Windows run `uefi_boot_helper.py --cancel-next` as administrator.
+or run `CMP30HX-Setup.exe --uninstall`. Then reboot. If the machine ever fails
+to boot, power off and pick **Windows Boot Manager** in the firmware boot menu
+(F11), or from Windows run `uefi_boot_helper.py --cancel-next` as admin.

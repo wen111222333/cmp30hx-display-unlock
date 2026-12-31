@@ -97,7 +97,7 @@ class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装";
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.0";
         title.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
         title.AutoSize = true;
         title.Location = new Point(18, 14);
