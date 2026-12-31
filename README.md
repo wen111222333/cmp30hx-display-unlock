@@ -34,7 +34,7 @@
 
 ## 快速开始（Windows）
 
-需要：Windows 10/11 64 位、已安装 NVIDIA 驱动、能联网、显示器接在 30HX 的 DP 口上。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
+需要：Windows 10/11 64 位、已安装 NVIDIA 驱动、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
 
 1. 从 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载 `cmp30hx-display-unlock.zip`，与附件 `SHA256SUMS.txt` 核对后解压到本地文件夹（不要在压缩包里直接双击）。
 2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”）。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
