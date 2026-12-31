@@ -185,7 +185,7 @@ if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
     # once more at logon (covers links reset after boot).  If RM reports the link
     # is Gen2-limited, CMP30HX-Gen3Set.exe fails fast with a clear message in
     # gen3-set.log; a link that came up at Gen2 is bounced via Gen1 first.
-    $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120'
+    $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
     $gen3Trigger = New-ScheduledTaskTrigger -AtStartup
     $gen3Logon = New-ScheduledTaskTrigger -AtLogOn
     $gen3Logon.Delay = 'PT15S'

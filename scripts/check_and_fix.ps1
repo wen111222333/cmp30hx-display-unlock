@@ -32,6 +32,8 @@ param()
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $InstallDir = 'C:\ProgramData\cmp-display'
+$workDir = Join-Path $InstallDir 'work'
+try { New-Item -ItemType Directory -Force -Path $workDir | Out-Null } catch { }
 
 # ---------- self elevation ----------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -165,6 +167,8 @@ try {
             Info ("最新 EFI 日志: {0}  mtime={1}" -f $newest.Name, $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
             $txt = ''
             try { $txt = Get-Content -LiteralPath $newest.FullName -Raw -ErrorAction SilentlyContinue } catch { }
+            $script:NewestLogText = [string]$txt
+            $script:NewestLogName = $newest.Name
             if ($newest.LastWriteTime -ge $lastBoot.AddMinutes(-3)) {
                 $efiLogRanThisBoot = $true
                 Info '本次开机 EFI 有运行。'
@@ -251,6 +255,48 @@ if (-not $classKey) {
 }
 
 # ============================================================
+Sec '3b. 驱动 / 显示状态 / EFI 日志判读'
+$gpuName = ''
+try {
+    $g = Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VEN_10DE&DEV_2189' } | Select-Object -First 1
+    if ($g) { $gpuName = [string]$g.FriendlyName }
+} catch { }
+$smiExe = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
+$drv = ''; $att = ''; $act = ''
+if (Test-Path -LiteralPath $smiExe) {
+    try {
+        $q = (& $smiExe --query-gpu=name,driver_version,display_attached,display_active --format=csv,noheader 2>$null | Select-Object -First 1 | Out-String).Trim()
+        if ($q) {
+            $parts = @($q -split ',' | ForEach-Object { $_.Trim() })
+            if ($parts.Count -ge 4) { $drv = $parts[1]; $att = $parts[2]; $act = $parts[3] }
+        }
+    } catch { }
+}
+Info ("30HX: 名称={0} 驱动={1} Display Attached={2} Display Active={3}" -f $gpuName, $drv, $att, $act)
+if ($gpuName -and ($gpuName -notmatch 'CMP\s*30HX')) {
+    Manual ("检测到改名/非官方驱动：30HX 在系统里显示为「" + $gpuName + "」(驱动 " + $drv + ")。本项目只在官方 621.72（CPU-RM、显示为 CMP 30HX）上完整实测；如果 DP 不亮或 PCIe 只有 Gen1，请换官方驱动后再运行本工具。")
+}
+if ($efiLogRanThisBoot) {
+    if ($script:NewestLogText) {
+        $lt = [string]$script:NewestLogText
+        $prof = ''
+        $m = [regex]::Match($lt, 'CMPUNLOCKER-DISPLAY: profile=([^\r\n]+)')
+        if ($m.Success) { $prof = $m.Groups[1].Value.Trim() }
+        Info ("本次开机 EFI 日志: {0}  profile={1}  HANDOFF_READY={2}  FLR=off={3}  TPC={4}" -f $script:NewestLogName, $prof, [bool]($lt -match 'HANDOFF_READY'), [bool]($lt -match 'FLR=off'), [bool]($lt -match 'CMPUNLOCKER-TPC'))
+        if ($lt -notmatch 'HANDOFF_READY') {
+            Manual '本次开机 EFI 运行了，但日志里没有 HANDOFF_READY：EFI 交接失败（把桌面诊断报告发给作者，或发最新 L*.LOG）。'
+        }
+    }
+    if ($act -and ($act -ne 'Enabled')) {
+        if ($att -eq 'No') {
+            Manual '本次开机显示 EFI 已运行，但 nvidia-smi 显示 Display Attached=No / Display Active=Disabled：请确认显示器线插在 30HX 的 DP 口上（机器上还有别的显卡时容易插错，如主板/AMD 卡），然后重启再看。'
+        } else {
+            Manual ("本次开机显示 EFI 已运行，但 Display Active=" + $act + "：把桌面上的诊断报告发给作者定位。")
+        }
+    }
+}
+
+# ============================================================
 Sec '4. 计划任务'
 $ourTasks = @('CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-MaxPerf', 'CMP30HX-DumpResume')
 $autoPs1 = Join-Path $InstallDir 'display_autostart.ps1'
@@ -276,24 +322,40 @@ try {
 # Gen3Speed
 try {
     $t = Get-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -ErrorAction SilentlyContinue
-    if (-not (Test-Path -LiteralPath $gen3Exe)) {
+    $needBuild = -not (Test-Path -LiteralPath $gen3Exe)
+    if (-not $needBuild) {
+        # Older Gen3Set.exe does not know --fallback-gen2 (unknown args are ignored).
+        try {
+            $eb = [IO.File]::ReadAllBytes($gen3Exe)
+            $s1 = [Text.Encoding]::Unicode.GetString($eb)
+            $s2 = [Text.Encoding]::Unicode.GetString($eb, 1, $eb.Length - 1)
+            if (($s1 -notmatch 'fallback-gen2') -and ($s2 -notmatch 'fallback-gen2')) { $needBuild = $true }
+        } catch { }
+    }
+    if ($needBuild) {
         $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\gen3set\Gen3Set.cs'
         if ((Test-Path -LiteralPath $src) -and (Test-Path -LiteralPath $csc)) {
             & $csc /nologo /optimize+ "/out:$gen3Exe" $src | Out-Null
-            if (Test-Path -LiteralPath $gen3Exe) { Fixed '用仓库源码重新编译 CMP30HX-Gen3Set.exe' }
+            if (Test-Path -LiteralPath $gen3Exe) { Fixed '重新编译 CMP30HX-Gen3Set.exe（支持 Gen3 不行自动回退 Gen2）' }
         }
     }
     if (-not (Test-Path -LiteralPath $gen3Exe)) {
         Manual '缺少 C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe，且无法从仓库编译：请重跑安装器。'
     } elseif (-not $t) {
-        $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120'
+        $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
         $t1 = New-ScheduledTaskTrigger -AtStartup
         $t2 = New-ScheduledTaskTrigger -AtLogOn; $t2.Delay = 'PT15S'
-        Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger @($t1, $t2) -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3)' | Out-Null
-        Fixed '重新注册计划任务 CMP30HX-Gen3Speed'
+        Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger @($t1, $t2) -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3; falls back to Gen2)' | Out-Null
+        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2）'
     } elseif ($t.State -eq 'Disabled') {
         Enable-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -ErrorAction SilentlyContinue | Out-Null; Fixed '重新启用计划任务 CMP30HX-Gen3Speed'
-    } else { Info 'CMP30HX-Gen3Speed: 已注册且启用（正常）' }
+    } else {
+        $acts = @($t.Actions | ForEach-Object { ($_.Execute + ' ' + $_.Arguments) }) -join ' '
+        if ($acts -notmatch 'fallback-gen2') {
+            $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
+            try { Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -ErrorAction Stop | Out-Null; Fixed '更新 CMP30HX-Gen3Speed 任务参数：Gen3 不行时自动回退 Gen2（--fallback-gen2）' } catch { Manual ('更新 CMP30HX-Gen3Speed 任务参数失败: ' + $_.Exception.Message) }
+        } else { Info 'CMP30HX-Gen3Speed: 已注册且启用（正常）' }
+    }
 } catch { Manual ('CMP30HX-Gen3Speed 检查/修复失败: ' + $_.Exception.Message) }
 
 # conflicting third-party tasks
@@ -312,14 +374,90 @@ try {
 } catch { }
 
 # ============================================================
+Sec '4b. 清理其它解锁工具残留（固件启动项 / ESP 目录）'
+try {
+    $fwText = (& $bcd /enum firmware 2>&1 | Out-String)
+    $entries = New-Object System.Collections.Generic.List[object]
+    $curId = $null; $curDesc = ''; $curPath = ''
+    foreach ($ln in ($fwText -split "`r?`n")) {
+        if ($ln -match '^\s*identifier\s+(\{[^}]+\})\s*$') {
+            if ($curId) { $entries.Add([pscustomobject]@{ Id = $curId; Desc = $curDesc; Path = $curPath }) }
+            $curId = $Matches[1]; $curDesc = ''; $curPath = ''
+        } elseif ($ln -match '^\s*description\s+(.+?)\s*$') { $curDesc = $Matches[1] }
+        elseif ($ln -match '^\s*path\s+(\\EFI\\.+?)\s*$') { $curPath = $Matches[1] }
+    }
+    if ($curId) { $entries.Add([pscustomobject]@{ Id = $curId; Desc = $curDesc; Path = $curPath }) }
+    $ownPath = '\EFI\30HX\BOOTX64.EFI'
+    $left = @($entries | Where-Object { $_.Path -and ($_.Path -ne $ownPath) -and ($_.Path -match '(?i)^\\EFI\\(CMP30HX|CMP40HX|30HXG3TEST|CMPUNLOCKER|40HXUNLOCK|40HX-DIAG|30HXG3)') })
+    if ($left.Count -eq 0) { Info '没有发现其它解锁工具留下的固件启动项（正常）' }
+    try { [IO.File]::WriteAllText((Join-Path $workDir ("bcd-firmware-before-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + ".txt")), $fwText, (New-Object System.Text.UTF8Encoding($true))) } catch { }
+    foreach ($en in $left) {
+        $o = (& $bcd /delete $en.Id /f 2>&1 | Out-String).Trim()
+        $chk = (& $bcd /enum firmware 2>&1 | Out-String)
+        if ($chk -notmatch [regex]::Escape($en.Id)) {
+            Fixed ("删除其它解锁工具残留的固件启动项「" + $en.Desc + "」 " + $en.Path + " (" + $en.Id + ")")
+        } else {
+            Manual ("无法删除残留固件启动项「" + $en.Desc + "」 " + $en.Id + "：" + ($o -replace '\s+', ' '))
+        }
+    }
+} catch { Manual ('清理残留固件启动项失败: ' + $_.Exception.Message) }
+
+try {
+    $esp2 = $null; $mnt2 = $false
+    foreach ($dl in 'Q','R','S','T','W','V','U') {
+        if ((Test-Path -LiteralPath "${dl}:\EFI\30HX") -or (Test-Path -LiteralPath "${dl}:\EFI\40HX")) { $esp2 = $dl; break }
+    }
+    if (-not $esp2) {
+        foreach ($dl in 'W','V','U','T','S','R','Q') {
+            if (Test-Path -LiteralPath "${dl}:\") { continue }
+            & mountvol.exe "${dl}:" /S 2>$null | Out-Null
+            Start-Sleep -Milliseconds 500
+            if (Test-Path -LiteralPath "${dl}:\EFI") { $esp2 = $dl; $mnt2 = $true; break }
+            if (Test-Path -LiteralPath "${dl}:\") { & mountvol.exe "${dl}:" /D 2>$null | Out-Null }
+        }
+    }
+    if ($esp2) {
+        $e2 = "${esp2}:"
+        $leftDirs = @('EFI\CMP30HX','EFI\CMP30HX-DP','EFI\CMP30HX-FLR','EFI\CMP30HX-Guard','EFI\CMP30HX-USB','EFI\30HXG3TEST','EFI\CMPUNLOCKER','EFI\40HXUNLOCK','EFI\40HXUNLOCKER','EFI\40HX-DIAG')
+        $bkRoot = Join-Path $workDir ("backup\esp-leftover-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $any = $false
+        foreach ($rel in $leftDirs) {
+            $src = Join-Path $e2 $rel
+            if (Test-Path -LiteralPath $src) {
+                try {
+                    $dst = Join-Path $bkRoot $rel
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+                    Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
+                    Remove-Item -LiteralPath $src -Recurse -Force
+                    Fixed ("备份并移除其它解锁工具残留的 ESP 目录 " + $rel)
+                    $any = $true
+                } catch { Manual ("移除残留 ESP 目录 " + $rel + " 失败: " + $_.Exception.Message) }
+            }
+        }
+        if (-not $any) { Info 'ESP 上没有其它解锁工具残留目录（正常）' }
+    }
+    if ($mnt2 -and $esp2) { & mountvol.exe "${esp2}:" /D 2>$null | Out-Null }
+} catch { Manual ('清理残留 ESP 目录失败: ' + $_.Exception.Message) }
+
+# ============================================================
 Sec '5. 立刻尝试把 PCIe 拉到 Gen3'
 if (Test-Path -LiteralPath $gen3Exe) {
     try {
-        $o = & $gen3Exe --gen 3 --wait 20 2>&1 | Out-String
+        $o = & $gen3Exe --gen 3 --wait 20 --fallback-gen2 2>&1 | Out-String
         $code = $LASTEXITCODE
-        foreach ($ln in (($o -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 4)) { Info ("  " + $ln.Trim()) }
-        if ($code -eq 0) { Fixed '已通过 CMP30HX-Gen3Set.exe 把 PCIe 链路设到 Gen3 x16' }
-        else { Manual ("本次未能把 PCIe 拉到 Gen3（Gen3Set exit=$code，看上几行/诊断报告里的 gen3-set.log；重启后开机任务会再试）。") }
+        foreach ($ln in (($o -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 5)) { Info ("  " + $ln.Trim()) }
+        if ($code -eq 0 -and ($o -match 'falling back to Gen2|OK Gen2 active')) { Fixed 'Gen3 不可用，已回退把 PCIe 设为 Gen2 x16（约 6 GB/s）' }
+        elseif ($code -eq 0) { Fixed '已通过 CMP30HX-Gen3Set.exe 把 PCIe 链路设到 Gen3 x16' }
+        elseif ($o -match 'max=Gen1|limited to PCIe Gen1') {
+            Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen1（Gen3Set exit=$code）：请把 30HX 插到主板直连的 PCIe x16 主插槽（不要用延长线/转接卡），BIOS 里 PCIe 速率设为 Auto/Gen3 后重启；若仍为 Gen1，请看上面的驱动警告。")
+        }
+        elseif ($o -match 'max=Gen2|limited to PCIe Gen2') {
+            Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen2（Gen3Set exit=$code）：Gen3 需要主板/插槽/延长线支持 8.0 GT/s。")
+        }
+        else {
+            $tail = (($o -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)
+            Manual ("本次未能把 PCIe 拉到 Gen3（Gen3Set exit=$code）：" + ([string]$tail -replace '\s+', ' ') + "（重启后开机任务会再试）")
+        }
     } catch { Manual ('运行 CMP30HX-Gen3Set.exe 失败: ' + $_.Exception.Message) }
 } else { Info '没有 CMP30HX-Gen3Set.exe，跳过' }
 
@@ -515,22 +653,25 @@ if ($espLetter) {
     W '--- \EFI\30HX 文件列表'
     Try-W { if (Test-Path -LiteralPath "$e\EFI\30HX") { Get-ChildItem -LiteralPath "$e\EFI\30HX" -Force | ForEach-Object { W ("  {0}  {1}  {2}" -f $_.Length, $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), $_.Name) } } else { W '  (missing)' } }
     W '--- \EFI\40HX\LOGS 文件列表（L*.LOG；最后一行日志的时间应 >= 本次开机时间）'
-    $newest = $null
+    $script:NewestLogFile = $null
     Try-W {
         if (Test-Path -LiteralPath "$e\EFI\40HX\LOGS") {
             $logs = @(Get-ChildItem -LiteralPath "$e\EFI\40HX\LOGS" -Filter 'L*.LOG' -Force -ErrorAction SilentlyContinue | Sort-Object Name)
             W ("  count=" + $logs.Count)
             $logs | Select-Object -Last 12 | ForEach-Object { W ("  {0}  len={1}  mtime={2}" -f $_.Name, $_.Length, $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')) }
-            if ($logs.Count -gt 0) { $newest = $logs[-1]; $script:NewestEspLogTime = $newest.LastWriteTime }
+            if ($logs.Count -gt 0) { $script:NewestLogFile = $logs[-1].FullName; $script:NewestEspLogTime = $logs[-1].LastWriteTime }
         } else { W '  (目录不存在：EFI 从未在本机运行过，或 ESP 不对)' }
     }
     W ''
-    if ($newest) {
-        W ("--- 最新 EFI 日志 " + $newest.Name + " 的前 30 行")
-        Try-W { Get-Content -LiteralPath $newest.FullName -TotalCount 30 -ErrorAction SilentlyContinue | ForEach-Object { W ("  " + $_) } }
+    if ($script:NewestLogFile) {
+        $nl = Get-Item -LiteralPath $script:NewestLogFile -ErrorAction SilentlyContinue
+        W ("--- 最新 EFI 日志 " + $nl.Name + " 的前 30 行与末尾 30 行")
+        Try-W { Get-Content -LiteralPath $script:NewestLogFile -TotalCount 30 -ErrorAction SilentlyContinue | ForEach-Object { W ("  " + $_) } }
+        W ("  ...（末尾 30 行）...")
+        Try-W { Get-Content -LiteralPath $script:NewestLogFile -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { W ("  " + $_) } }
         $txt = ''
-        Try-W { $txt = Get-Content -LiteralPath $newest.FullName -Raw -ErrorAction SilentlyContinue }
-        W ("  [检查] 含 HANDOFF_READY=" + [bool]($txt -match 'HANDOFF_READY') + "  HANDOFF_OUT=" + [bool]($txt -match 'HANDOFF_OUT') + "  FLR=off=" + [bool]($txt -match 'FLR=off') + "  TPC=" + [bool]($txt -match 'CMPUNLOCKER-TPC'))
+        try { $txt = Get-Content -LiteralPath $script:NewestLogFile -Raw -ErrorAction SilentlyContinue } catch { }
+        W ("  [检查] 含 HANDOFF_READY=" + [bool]($txt -match 'HANDOFF_READY') + "  HANDOFF_OUT=" + [bool]($txt -match 'HANDOFF_OUT') + "  FLR=off=" + [bool]($txt -match 'FLR=off') + "  TPC=" + [bool]($txt -match 'CMPUNLOCKER-TPC') + "  CMPUNLOCKER-DISPLAY=" + [bool]($txt -match 'CMPUNLOCKER-DISPLAY') + "  CMP30HX-GEN3=" + [bool]($txt -match 'CMP30HX-GEN3'))
     }
     if ($mountedByUs) {
         & mountvol.exe "$e" /D 2>$null | Out-Null

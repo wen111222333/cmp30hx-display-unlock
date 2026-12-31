@@ -1,4 +1,4 @@
-# CMP30HX-Gen3Set (PCIe Gen3 link setter)
+﻿# CMP30HX-Gen3Set (PCIe Gen3 link setter)
 
 `Gen3Set.cs` is the repository's own PCIe Gen3 setter for the CMP 30HX
 (`10de:2189`). It replaces the boot task from an older third-party unlocker
@@ -27,7 +27,8 @@ the boot task can request Gen3 again. Non-elevated callers get
 ## Usage
 
 ```powershell
-CMP30HX-Gen3Set.exe --gen 3 --wait 120     # boot task; exit 0 = Gen3 active
+CMP30HX-Gen3Set.exe --gen 3 --wait 120 --fallback-gen2  # boot task; Gen3, or Gen2 if Gen3 is not possible (exit 0 = target active)
+CMP30HX-Gen3Set.exe --gen 2 --wait 30 --fallback-gen2   # explicit Gen2 target
 CMP30HX-Gen3Set.exe --status              # read-only link report (exit 0 = Gen3)
 CMP30HX-Gen3Set.exe --gen 3 --wait 120 --log C:\path\gen3-set.log
 ```

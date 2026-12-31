@@ -135,8 +135,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | `vbios` 覆盖缺失或与 `30hx-display-override-final.rom` 不一致 | 按安装文件重写 |
 | `CMP30HX-DisplayBootNext`、`CMP30HX-Gen3Speed` 任务 | 缺失则重注册；被禁用则启用 |
 | 冲突第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等） | 禁用（不动本仓库的四个任务） |
+| 其它解锁工具残留的固件启动项（如 `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`） | 先把固件启动项列表存到 `work\bcd-firmware-before-*.txt`，再删除这些项（保留 `CMP30HX NOFLR Display`、Windows Boot Manager） |
+| 其它解锁工具残留的 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等） | 备份到 `work\backup\esp-leftover-*\` 后移除（不动本仓库的 `\EFI\30HX`、`\EFI\40HX`） |
 | `BootNext` 没布防 | 重新执行 `display_bootnext_arm.py` |
-| PCIe 没到 Gen3 | 立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20` 尝试拉起 |
+| PCIe 没到 Gen3 | 立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20 --fallback-gen2` 尝试拉起：Gen3 不行（插槽/芯片组/延长线只到 Gen2 或 Gen3 训练超时）会自动回退到 **Gen2 x16（约 6 GB/s）**；RM 报「只支持 Gen1」则给出换主插槽 / BIOS 设置 / 驱动提示。开机任务 `CMP30HX-Gen3Speed` 也带 `--fallback-gen2` |
+| 驱动 / 显示状态 / EFI 日志判读 | 读出本次 EFI 日志的 profile、`HANDOFF_READY` 等标记；检测到改名 / 非官方驱动、`Display Active` 非 Enabled、EFI 没交接成功时给出明确提示 |
 
 ### ② 生成只读诊断报告
 
@@ -145,7 +148,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - 系统 / UEFI 或 Legacy 启动 / Secure Boot / `powercfg /a`
 - 显示设备、`nvidia-smi` 关键字段（GSP Firmware Version、Display Active）
 - GPU 注册表：`vbios` 长度与 SHA-256、全部 RM 键、残留旧键、高危键
-- ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行（临时挂载 ESP，读完立即卸载）
+- ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行 + 末尾 30 行 + 标记检查（`HANDOFF_READY`、`FLR=off`、`CMPUNLOCKER-DISPLAY`、`CMP30HX-GEN3` 等；临时挂载 ESP，读完立即卸载）
 - `bcdedit` 固件启动项、`CMP30HX-*` 计划任务状态、`gen3-set.log` / `display-autostart.log` / `verify-last.txt` / 最新安装日志
 - 自动跑一次 `verify_display.ps1`
 - **自动判读**：Secure Boot 是否开启；最新 EFI 日志时间与本次开机时间对比（EFI 是否运行过）；GSP 是否 N/A；Display Active；是否有高危键
@@ -157,6 +160,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或在 BIOS 里把该启动项置顶
 - **ESP 没有 `BOOTX64.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`
 - **EFI 日志缺 `HANDOFF_READY`** → EFI 跑了但交接失败，附诊断报告
+- **检测到改名 / 非官方驱动（如 30HX 显示为 GTX 1660 SUPER）** → 本项目只在官方 621.72（CPU-RM）实测；DP 不亮或只有 Gen1 时请换官方驱动再试
+- **RM 报告插槽 / 芯片组 / 延长线只支持 PCIe Gen1 / Gen2** → 只到 Gen2 时工具会自动回退设成 Gen2 x16（约 6 GB/s，够用）；想要 Gen3 需把 30HX 插到主板直连的 PCIe x16 主插槽（不用延长线 / 转接卡），BIOS 里 PCIe 速率设为 Auto / Gen3；只到 Gen1 时只能换插槽 / 平台
+- **EFI 已运行但 `Display Attached=No` / `Display Active=Disabled`** → 确认显示器线插在 30HX 的 DP 口（机器上还有别的显卡时容易插错）
 
 > 不刷写 SPI / 熔丝、不改 `BootOrder`、不动驱动文件；日志里的用户名会自动脱敏。修复过程与结果同时写入桌面 `CMP30HX-检查与修复-日期.txt`。
 

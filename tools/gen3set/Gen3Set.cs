@@ -432,7 +432,9 @@ static class Gen3Set
                                 if (link.CurSpeed >= 3 && link.CurSpeed <= 6) return 1;
                                 return 2;
                             }
-                            if (link.CurSpeed >= targetGen && link.CurSpeed >= 3 && link.CurSpeed <= 6)
+                            // Gen3 or Gen2 target: any trained speed >= targetGen (2..6)
+                            // counts as reached (Gen3 also satisfies a Gen2 target).
+                            if (link.CurSpeed >= targetGen && link.CurSpeed >= 2 && link.CurSpeed <= 6)
                             {
                                 detail = "already at target: " + link.ToString();
                                 return 1;
@@ -460,7 +462,7 @@ static class Gen3Set
                             RmLink after;
                             bool okQ = QueryLink(s, hSub, out after);
                             string bounce = "";
-                            bool reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 3 && after.CurSpeed <= 6;
+                            bool reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 2 && after.CurSpeed <= 6;
                             if (!reached && targetGen == 3 && link.CurSpeed == 2)
                             {
                                 // Link came up at Gen2 (e.g. after a warm reset); RM can
@@ -474,7 +476,7 @@ static class Gen3Set
                                 s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, setBuf, out setSt);
                                 Thread.Sleep(250);
                                 okQ = QueryLink(s, hSub, out after);
-                                reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 3 && after.CurSpeed <= 6;
+                                reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 2 && after.CurSpeed <= 6;
                                 bounce = string.Format(" [bounce Gen1: SET(1) status=0x{0:x}, SET(3) status=0x{1:x}]", st1, setSt);
                                 if (!reached)
                                 {
@@ -492,7 +494,7 @@ static class Gen3Set
                                 targetGen, setSt, link.ToString(), okQ ? after.ToString() : "query failed", bounce);
                             if (reached)
                                 return 1;
-                            if (setSt == 0 && okQ && after.CurSpeed >= 3)
+                            if (setSt == 0 && okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 2)
                                 return 1;
                             return 0; // retry later
                         }
@@ -522,10 +524,12 @@ static class Gen3Set
         uint targetGen = 3;
         int waitSec = 30;
         bool statusOnly = false;
+        bool fallbackGen2 = false;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];
             if (a == "--gen" && i + 1 < args.Length) uint.TryParse(args[++i], out targetGen);
+            else if (a == "--fallback-gen2") fallbackGen2 = true;
             else if (a == "--wait" && i + 1 < args.Length) int.TryParse(args[++i], out waitSec);
             else if (a == "--quiet") quiet = true;
             else if (a == "--status") statusOnly = true;
@@ -538,6 +542,7 @@ static class Gen3Set
         DateTime deadline = DateTime.UtcNow.AddSeconds(waitSec);
         int attempt = 0;
         string detail;
+        int failsAtTarget = 0;
         while (true)
         {
             attempt++;
@@ -549,6 +554,17 @@ static class Gen3Set
             }
             if (r < 0)
             {
+                // Gen3 is not possible on this slot/chipset/riser: fall back to Gen2
+                // (about 6 GB/s) when --fallback-gen2 was requested.
+                if (fallbackGen2 && !statusOnly && targetGen == 3)
+                {
+                    Log(string.Format("Gen3 not possible ({0}); falling back to Gen2", detail));
+                    targetGen = 2;
+                    deadline = DateTime.UtcNow.AddSeconds(Math.Min(waitSec, 15));
+                    attempt = 0;
+                    failsAtTarget = 0;
+                    continue;
+                }
                 Log(string.Format("FAILED: {0}", detail));
                 return 1;
             }
@@ -559,6 +575,17 @@ static class Gen3Set
             }
             if (DateTime.UtcNow >= deadline)
             {
+                if (fallbackGen2 && targetGen == 3 && failsAtTarget == 0)
+                {
+                    // Gen3 did not train in time (e.g. this slot/riser only reaches Gen2
+                    // but RM did not report a hard cap): try Gen2 before giving up.
+                    Log(string.Format("Gen3 not reached in time ({0}); falling back to Gen2", detail));
+                    targetGen = 2;
+                    failsAtTarget = 1;
+                    deadline = DateTime.UtcNow.AddSeconds(Math.Min(waitSec, 15));
+                    attempt = 0;
+                    continue;
+                }
                 Log(string.Format("FAILED: Gen{0} not reached after {1}s ({2} attempts): {3}", targetGen, waitSec, attempt, detail));
                 return 1;
             }
