@@ -14,7 +14,8 @@ English companion of [`README.en.md`](../README.en.md); detailed Chinese version
 ## 1b. Colorful and other-brand 30HX
 
 - The installer captures **the card's own VBIOS** (in-Windows `VbiosGrab`, UEFI dumper fallback) and builds the override from it; no ASUS ROM is needed and nothing is flashed.
-- **Colorful 30HX** (TU116, `10de:2189`) uses the same structure-driven anchors (DCB/Connector placeholder, TMDS/DISPLAY adjacency, DP magic, tolerant GPIO HPD sniff, PADCTL pattern, PCIR/`VN` checksum segments); tolerant fallbacks for non-reference HPD skeleton bytes and placeholder BIT pointers were added (with warnings), but **a Colorful card has not been tested yet**.
+- **Colorful 30HX** (TU116, `10de:2189`) sample VBIOS **`90.16.58.00.27`** is verified: it uses the same anchors as the ASUS reference ROM (`bit=0x1b0`, TMDS `0x5225`, DISPLAY `0x4f29`, DP `0x680d`, DCB `0x53a2`, Connector `0x55bb`), gets the same 77 edits with 0 warnings, and its output SHA-256 `de1ef5e7…` matches the `30hx-display-override-final.rom` built on that card. The full dump is `76ae2115…` (1,047,040 B) and the Option ROM is `082e0ae1…` (327,168 B). This verifies **the VBIOS patch itself**; no monitor/EDID was attached on that machine (`Display Attached=No`), so DP output on a Colorful card still needs to be confirmed with a display.
+- Tolerant fallbacks for non-reference HPD skeleton bytes and placeholder BIT pointers remain in place (with warnings) for other brands / versions.
 - If the install log says `needs a dedicated adapter` / `unsupported VBIOS layout`: run `python vbios\build_30hx_display_vbios.py <stock.rom> --diagnose` (read-only) and send the output (ideally with that card's `.rom`) to add an adapter.
 - Other brands / VBIOS versions: same layout is expected to adapt automatically; larger differences need a sample.
 
@@ -126,8 +127,8 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 
 ## 7. Limitations and notes
 
-- Fully tested only on **ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33**; other brands / boards / drivers / VBIOS need their own verification.
-- Other 30HX VBIOS layouts (including **Colorful 30HX**) are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` — run `--diagnose` and send the output / `.rom` for an adapter (see section 1b).
+- End-to-end display unlock is fully tested only on **ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33**; other brands / boards / drivers / VBIOS need their own verification.
+- **Colorful 30HX (`90.16.58.00.27`)** VBIOS override was verified against the card's stock ROM (same layout, 77 edits, 0 warnings, output hash matches the file built on that machine); no monitor/EDID was attached there, so DP output is still to be confirmed. Other 30HX VBIOS layouts are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` — run `--diagnose` and send the output / `.rom` for an adapter (see section 1b).
 - **A modified driver is required**; RainCandy 621.72 is only a recommendation (fully tested), not mandatory; the official signed driver was not made to work (one report so far, root cause not isolated).
 - EFI Gen3 retrain poll logged `retrain=false` in both stages on the test box: **actual link training is done by the Windows task** (~7–9 s); boards where RM reports Gen1/Gen2 only (X99 report) are **not verified**.
 - ReBAR 8 GiB activation, Secure Boot **on** + self-signed EFI, hardware NVDEC / NVENC codec tests and DVI (J5) are not verified/tested.

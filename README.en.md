@@ -9,7 +9,7 @@ Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights
 | Feature | In one line |
 |---|---|
 | Display unlock (DP / DVI) | EFI opens display engine / display fuse shadows, Windows restores the display tables via a `vbios` registry override; DP (J1) tested, DVI (J5) tables patched but not tested with a monitor |
-| Multi-brand VBIOS | Structure-driven adaptation (ASUS fully tested; **Colorful 30HX and other brands are adapted structurally but not individually tested**); the installer captures the card's own VBIOS; if an anchor is missing use `--diagnose` and send the output for an adapter |
+| Multi-brand VBIOS | Structure-driven: ASUS `90.16.58.00.21` fully tested; **the Colorful 30HX (`90.16.58.00.27`) VBIOS patch was verified on the card's own stock ROM** (same anchors, 77 edits, output hash matches the override built on that card; DP output there still needs a monitor/EDID to confirm). The installer captures the card's own VBIOS; if an anchor is missing use `--diagnose` and send the output for an adapter |
 | PCIe Gen3 (two-stage EFI, default ON) | EFI stage opens Gen3 capability + Windows task `CMP30HX-Gen3Speed` trains the link (5 triggers incl. wake-from-sleep; falls back to Gen2) |
 | Gen3 stability | Fast Startup + PCIe ASPM disabled by default (originals saved, restored on uninstall); one health line per boot in `work\boot-health.log` |
 | TPC/SM unlock (opt-in, default OFF) | tick the box or pass `-TpcUnlock` to unlock 22 → 24 SM |
@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ## Important notes
 
-- Fully tested only on ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33; **Colorful 30HX and other brands / boards / drivers / VBIOS need their own verification**: the VBIOS override is structure-driven (tolerant fallbacks for non-reference HPD skeletons and placeholder BIT pointers, plus `--diagnose`), but a Colorful card has not been tested yet.
+- End-to-end display unlock is fully tested only on ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33; **the Colorful 30HX (`90.16.58.00.27`) VBIOS patch was verified against the stock ROM dumped from a Colorful card** (same layout, 77 edits, 0 warnings, output hash equals the override built on that machine), but no monitor/EDID was attached there, so DP output on Colorful and other brands / boards / drivers still need their own verification.
 - The Retrain bit poll in the EFI Gen3 stage logged `retrain=false` on the test box: **actual link training is still done by the Windows task** (~7-9 s); boards where RM reports Gen1/Gen2 only (X99 report) are not verified yet; ReBAR 8 GiB activation, Secure Boot **on** + self-signed EFI, hardware codec tests and DVI are not tested.
 - Do not mix with other 30HX unlock tools (rommel v1.1, Asus v2.3, `CMP30HXmodtoGEN2`, etc.); claims with limited evidence are marked as "may / possibly".
 

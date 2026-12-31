@@ -19,13 +19,17 @@ the expected skeleton bytes at every edit site
 (old bytes or already-patched bytes), applies the display-table fixes and
 recomputes every sum8 checksum block (segment boundaries found from the PCIR
 images and the 0x200-aligned "VN"/"NV" section headers).  The stock Option ROM
-from VBIOS 90.16.58.00.21 is the reference layout and its pinned output is
-8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee; a different
-30HX VBIOS with the same layout gets the same edits and its own output hash.
+from VBIOS 90.16.58.00.21 (ASUS) is the reference layout and its pinned
+output is 8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee; a
+second verified sample is Colorful 30HX VBIOS 90.16.58.00.27 (full 1,047,040 B
+GPU-Z dump, Option ROM 082e0ae1...): it hits the same anchors, gets the same
+77 edits with no warnings and builds de1ef5e71312a9bd8136e238652e3418c206a742733330ad10bf2e57e9e3a040
+on the card itself as well.  That verifies the VBIOS patch on Colorful, not DP
+output yet (no monitor/EDID was attached on that machine).  A different 30HX
+VBIOS with the same layout gets the same edits and its own output hash.
 If an anchor is missing the script stops with an explicit message instead of
 writing a broken image; run with --diagnose to print every anchor candidate
-(useful for other brands such as Colorful 30HX, which are not individually
-tested yet - send the diagnose output or the .rom to add an adapter).
+(send the diagnose output or the .rom to add an adapter for a new layout).
 
 The patch restores the display tables that the mining VBIOS gutted:
   * BIT token display-table pointers (TMDS / DISPLAY / DP)
@@ -56,6 +60,39 @@ STOCK_ROM_SHA = "107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d4
 STOCK_FULL_SHA = "ce9975efa96faf21db4b6f4efb5f2211267b933658424918f7d74b6730bdf000"
 TESTED_OUTPUT_SHA = "8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee"
 FINAL_SHA = TESTED_OUTPUT_SHA
+# Verified second sample: Colorful CMP 30HX, VBIOS 90.16.58.00.27, full
+# 1,047,040-byte GPU-Z dump.  No ROM is shipped in the repo - hashes only.
+COLORFUL_FULL_SHA = "76ae2115b36e72596f913100fe614049c9dd1bd13ed069f7fa9f1f62caf9f9be"
+COLORFUL_STOCK_ROM_SHA = "082e0ae1a95fc706467e09d0d00f37c0aac58c469a3e2e5ba90e19cf22893ff6"
+COLORFUL_OUTPUT_SHA = "de1ef5e71312a9bd8136e238652e3418c206a742733330ad10bf2e57e9e3a040"
+# stock Option ROM sha256 -> (label, verified output sha256)
+KNOWN_STOCK_ROMS = {
+    STOCK_ROM_SHA: ("ASUS 90.16.58.00.21 reference (hardware-tested)", TESTED_OUTPUT_SHA),
+    COLORFUL_STOCK_ROM_SHA: ("Colorful 90.16.58.00.27 (card dump verified; DP output not yet confirmed)", COLORFUL_OUTPUT_SHA),
+}
+KNOWN_FULL_DUMPS = {
+    STOCK_FULL_SHA: "ASUS 90.16.58.00.21 full dump",
+    COLORFUL_FULL_SHA: "Colorful 90.16.58.00.27 full dump",
+}
+
+
+def describe_stock_rom(sha: str) -> str:
+    hit = KNOWN_STOCK_ROMS.get(sha)
+    if hit:
+        return "verified sample: " + hit[0]
+    return "non-reference VBIOS (same layout is adapted automatically)"
+
+
+def describe_output(sha: str) -> str:
+    for label, out in KNOWN_STOCK_ROMS.values():
+        if sha == out:
+            return "matches the verified %s override (%s...)" % (label.split(" (")[0], out[:8])
+    return "adapted to this card's VBIOS (not one of the verified sample outputs)"
+
+
+def describe_full_dump(sha: str) -> str:
+    hit = KNOWN_FULL_DUMPS.get(sha)
+    return (" (" + hit + ")") if hit else ""
 PCI_VENDOR_NVIDIA = 0x10DE
 PCI_DEVICE_CMP30HX = 0x2189
 
@@ -635,7 +672,7 @@ def cmd_diagnose(path: Path) -> int:
     except OSError as exc:
         print(f"cannot read {path}: {exc}")
         return 1
-    print(f"file: {path} ({len(data)} bytes) sha256={sha256_hex(data)}")
+    print(f"file: {path} ({len(data)} bytes) sha256={sha256_hex(data)}{describe_full_dump(sha256_hex(data))}")
     for m in re.finditer(rb"Version\s+([0-9][0-9A-Za-z._-]{3,})", data):
         print("  version string:", m.group(1).decode("ascii", "replace"))
     try:
@@ -643,8 +680,7 @@ def cmd_diagnose(path: Path) -> int:
     except SystemExit as exc:
         print("  extract_option_rom FAILED:", exc)
         return 1
-    print(f"  Option ROM: {len(stock)} bytes sha256={sha256_hex(stock)}"
-          + (" (reference 90.16.58.00.21)" if sha256_hex(stock) == STOCK_ROM_SHA else " (non-reference)"))
+    print(f"  Option ROM: {len(stock)} bytes sha256={sha256_hex(stock)} ({describe_stock_rom(sha256_hex(stock))})")
     toks = None
     try:
         toks = parse_bit_tokens(stock)
@@ -674,8 +710,9 @@ def cmd_diagnose(path: Path) -> int:
     print("  checksum segments:", " ".join(f"[0x{a:x},0x{b:x})" for a, b in checksum_segments(stock)))
     try:
         rom, report = build(stock)
+        out_sha = sha256_hex(bytes(rom))
         print(f"  build OK: patched={report['patched']} already={report['already']} "
-              f"output sha256={sha256_hex(bytes(rom))}")
+              f"output sha256={out_sha} - {describe_output(out_sha)}")
         for w in report["warnings"]:
             print("  warning:", w)
     except SystemExit as exc:
@@ -719,7 +756,7 @@ def main() -> int:
     stock = extract_option_rom(data, str(src))
     stock_sha = sha256_hex(stock)
     print(f"input  {src} ({len(data)} bytes): CMP 30HX Option ROM sha256={stock_sha}"
-          + (" (reference 90.16.58.00.21)" if stock_sha == STOCK_ROM_SHA else " (different from the reference dump)"))
+          + f" ({describe_stock_rom(stock_sha)})")
     rom, report = build(stock)
     digest = sha256_hex(bytes(rom))
     already_patched = report["patched"] == 0 and report["already"] > 0
@@ -741,10 +778,7 @@ def main() -> int:
             print(f"saved stock Option ROM {args.save_stock} ({len(stock)} bytes), SHA-256={stock_sha}")
     args.output.write_bytes(bytes(rom))
     print(f"wrote {args.output} ({len(rom)} bytes), SHA-256={digest}")
-    if digest == TESTED_OUTPUT_SHA:
-        print("output matches the tested 90.16.58.00.21 override (8e958d28...)")
-    else:
-        print("output is adapted to this card's VBIOS (differs from the tested 90.16.58.00.21 override)")
+    print("output " + describe_output(digest))
     print("Never flash this image to SPI; it is only for the Windows `vbios` registry value.")
     return 0
 

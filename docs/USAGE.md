@@ -14,7 +14,8 @@
 ## 1b. 七彩虹 / 其它品牌 30HX
 
 - 安装器会自动抓取**本卡自己的 VBIOS**（Windows 内 `VbiosGrab`，失败回退 UEFI dumper），再按结构生成覆盖；不依赖 ASUS ROM，不刷写 SPI。
-- **七彩虹 30HX**（TU116，`10de:2189`）走同一套结构锚点（DCB/Connector 占位、TMDS/DISPLAY 相邻、DP magic、GPIO HPD 容错、PADCTL 模式、PCIR/`VN` 校验段）；已加入对非参考 HPD 骨架字节与占位 BIT 指针的容错（会打 warning），但**尚未在七彩虹实卡上实测**。
+- **七彩虹 30HX**（TU116，`10de:2189`）的实卡样本 VBIOS **`90.16.58.00.27`** 已验证：与 ASUS 参考 ROM 同一套锚点（`bit=0x1b0`、TMDS `0x5225`、DISPLAY `0x4f29`、DP `0x680d`、DCB `0x53a2`、Connector `0x55bb`），77 处编辑、0 warning，生成的覆盖 SHA-256 `de1ef5e7…` 与该卡实机安装生成的 `30hx-display-override-final.rom` 完全一致；完整 dump `76ae2115…`（1,047,040 B）、Option ROM `082e0ae1…`（327,168 B）。说明 **VBIOS 补丁本身已适配**；但该机报告时未接显示器/EDID（`Display Attached=No`），七彩虹卡 DP 实际点亮还需接屏确认。
+- 对非参考 HPD 骨架字节与占位 BIT 指针保留了容错回退（会打 warning），其它品牌 / 版本可复用。
 - 如果安装日志出现 `needs a dedicated adapter` / `unsupported VBIOS layout`：运行 `python vbios\build_30hx_display_vbios.py <原厂.rom> --diagnose`（只读），把输出（最好连同该卡 `.rom`）发给作者即可补适配。
 - 其他品牌、不同 VBIOS 版本同理：结构相同则预期自动适配，差异较大时需要样本做适配。
 
@@ -125,8 +126,8 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ## 7. 注意与已知限制
 
-- 仅在 **ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33** 上完整实测；其它品牌 / 板型 / 驱动 / VBIOS 需自行验证。
-- 其它 30HX VBIOS（含**七彩虹 30HX**）按结构自动适配，**未逐一实测**；缺锚点会提示 `needs a dedicated adapter`，可先跑 `--diagnose` 提供输出 / `.rom` 适配（详见第 1b 节）。
+- 显示解锁端到端仅在 **ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33** 上完整实测；其它品牌 / 板型 / 驱动 / VBIOS 需自行验证。
+- **七彩虹 30HX（`90.16.58.00.27`）** 的 VBIOS 覆盖已用其实卡原厂 ROM 验证（同一布局、77 处编辑、0 warning，输出 hash 与实机生成一致）；该机当时未接显示器/EDID，DP 点亮待确认。其它 30HX VBIOS 按结构自动适配、**未逐一实测**；缺锚点会提示 `needs a dedicated adapter`，可先跑 `--diagnose` 提供输出 / `.rom` 适配（详见第 1b 节）。
 - **修改版驱动是必须的**；RainCandy 621.72 只是建议（完整实测），不是必须；官方原签驱动未跑通（目前仅一例反馈，原因未定位）。
 - EFI Gen3 的 Retrain 位轮询在本机两阶段均 `retrain=false`，**实际链路训练由 Windows 任务完成**（约 7–9 秒）；在 RM 只报 Gen1/Gen2 的板子（X99 报告）上效果**尚未实测**。
 - ReBAR 8 GiB 实际生效未在本机验证；Secure Boot **开启** + 自签 EFI 未实测；NVDEC / NVENC 只做熔丝影子清理与用户态 DLL 检查，无硬件编解码实测；DVI（J5）未接屏实测。

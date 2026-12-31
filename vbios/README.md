@@ -9,12 +9,16 @@ display outputs. This script patches **your own** stock VBIOS dump into a
 The patcher is **structure-driven**: it parses the BIT token table and locates
 the tables by signatures/anchors, so a different 30HX VBIOS with the same
 TU116 table layout (e.g. ASUS `90.16.58.00.2E`, Colorful 30HX and other brands)
-is expected to be adapted automatically; the 90.16.58.00.21 reference dump is
-tested byte-for-byte, **other brands (including Colorful) are not individually
-tested yet**. Tolerant fallbacks cover non-reference GPIO HPD skeleton bytes and
-non-zero placeholder BIT pointers (with warnings); when an anchor is missing,
-run `--diagnose` (read-only) and send the output with the `.rom` to add an
-adapter.
+is expected to be adapted automatically. Two samples are verified byte-for-byte:
+ASUS `90.16.58.00.21` (reference, hardware-tested) and **Colorful 30HX
+`90.16.58.00.27`** (full 1,047,040 B GPU-Z dump) - the Colorful sample hits the
+same anchors, gets the same 77 edits with no warnings, and its output hash
+matches the override built on the Colorful card itself; DP output on that card
+has not been confirmed yet (no monitor/EDID was attached). Other brands are
+**not individually tested yet**. Tolerant fallbacks cover non-reference GPIO HPD
+skeleton bytes and non-zero placeholder BIT pointers (with warnings); when an
+anchor is missing, run `--diagnose` (read-only) and send the output with the
+`.rom` to add an adapter.
 
 ## Usage
 
@@ -34,26 +38,33 @@ python build_30hx_display_vbios.py colorful-30hx.rom --diagnose
 - The installer captures the card's own VBIOS automatically (`VbiosGrab` in
   Windows, UEFI dumper fallback) and runs this script on it; no ASUS ROM is
   needed. Nothing is flashed.
-- Colorful 30HX (TU116, `10de:2189`) is expected to work through the same
-  structure-driven anchors (DCB/Connector placeholder, TMDS/DISPLAY adjacency,
-  DP magic, GPIO HPD sniff, PADCTL pattern, PCIR/`VN` checksum segments), but
-  **has not been tested on a Colorful card yet**. If the installer stops with
+- **Colorful 30HX (TU116, `10de:2189`, VBIOS `90.16.58.00.27`) is verified on
+  its stock dump**: same anchors (`bit=0x1b0`, TMDS `0x5225`, DISPLAY `0x4f29`,
+  DP `0x680d`, DCB `0x53a2`, Connector `0x55bb`), 77 edits, 0 warnings, and the
+  output matches the override built on the card. That machine had no monitor /
+  EDID attached when the dump was taken (`Display Attached=No`), so DP output
+  on Colorful still needs to be confirmed with a display.
+- Other 30HX VBIOS versions use the same structure-driven anchors
+  (DCB/Connector placeholder, TMDS/DISPLAY adjacency, DP magic, GPIO HPD sniff,
+  PADCTL pattern, PCIR/`VN` checksum segments). If the installer stops with
   `needs a dedicated adapter`, run
-  `python vbios\build_30hx_display_vbios.py <colorful-stock.rom> --diagnose`
+  `python vbios\build_30hx_display_vbios.py <stock.rom> --diagnose`
   and send the output (plus the `.rom` if possible) — a small adapter can then
   be added.
 
-Reference SHA-256 values for VBIOS `90.16.58.00.21`:
+Reference SHA-256 values for the two verified samples (no stock ROM is shipped
+in this repo; hashes only):
 
-| object | SHA-256 |
-|---|---|
-| stock full VBIOS dump (1,047,040 B) | `ce9975efa96faf21db4b6f4efb5f2211267b933658424918f7d74b6730bdf000` |
-| stock Option ROM copy (327,168 B) | `107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46` |
-| **output override (327,168 B)** | `8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee` |
+| object | ASUS `90.16.58.00.21` | Colorful `90.16.58.00.27` |
+|---|---|---|
+| stock full VBIOS dump (1,047,040 B) | `ce9975efa96faf21db4b6f4efb5f2211267b933658424918f7d74b6730bdf000` | `76ae2115b36e72596f913100fe614049c9dd1bd13ed069f7fa9f1f62caf9f9be` |
+| stock Option ROM copy (327,168 B) | `107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46` | `082e0ae1a95fc706467e09d0d00f37c0aac58c469a3e2e5ba90e19cf22893ff6` |
+| **output override (327,168 B)** | `8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee` | `de1ef5e71312a9bd8136e238652e3418c206a742733330ad10bf2e57e9e3a040` |
 
-The output hash is reported but not pinned: another 30HX VBIOS is expected to
-get the same edits and its own output hash. If an anchor is missing the script stops with
-an explicit message instead of writing a broken image.
+The output hash is reported and checked against the known samples, but not
+pinned to one card: another 30HX VBIOS gets the same edits and its own output
+hash. If an anchor is missing the script stops with an explicit message instead
+of writing a broken image.
 
 ## What it patches (display tables only)
 
@@ -86,8 +97,8 @@ an explicit message instead of writing a broken image.
 
 ## Notes / limitations
 
-- Verified on hardware: ASUS CMP 30HX (RainCandy, `10de:2189`) with
-  90.16.58.00.21, driver 621.72, DP output (J1) on a P2710R-PRO:
+- Verified on hardware (end-to-end display output): ASUS CMP 30HX (RainCandy,
+  `10de:2189`) with 90.16.58.00.21, driver 621.72, DP output (J1) on a P2710R-PRO:
   2560x1440 at 60/75/100/144 Hz worked (short-term, single card/monitor; 144 Hz
   is close to the limit and may flicker over long runs); 165/180 Hz flickered,
   likely because they consume ~92%/98% of the DP 1.2 HBR2 effective bandwidth
