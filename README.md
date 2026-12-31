@@ -108,6 +108,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | 文档 | 内容 |
 |---|---|
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本更新记录 |
+| [`Collect-Report.cmd`](Collect-Report.cmd) / [`scripts/collect_report.ps1`](scripts/collect_report.ps1) | 只读诊断报告：一键收集排查所需的系统 / EFI / 日志 / 注册表 / 任务信息 |
+| [`Check-And-Fix.cmd`](Check-And-Fix.cmd) / [`scripts/check_and_fix.ps1`](scripts/check_and_fix.ps1) | 检查与修复：补齐注册表 profile / vbios 覆盖 / `TPC.CFG`，重注册并启用任务，重挂 `BootNext`，释放残留 ESP 盘符，禁用冲突任务，尝试拉起 Gen3，并生成诊断报告 |
 | [`scripts/README.md`](scripts/README.md) | 安装、卸载、自检、锁频脚本与参数 |
 | [`tools/oneclick/README.md`](tools/oneclick/README.md) | GUI 安装器行为、命令行参数、构建方法 |
 | [`efi/README.md`](efi/README.md) | EFI 补丁、构建输入、日志与 `TPC.CFG` |

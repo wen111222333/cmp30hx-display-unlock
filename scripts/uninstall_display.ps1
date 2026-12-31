@@ -38,7 +38,7 @@ Unregister-ScheduledTask -TaskName 'CMP30HX-MaxPerf' -Confirm:$false -ErrorActio
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & "$env:SystemRoot\System32\nvidia-smi.exe" -rgc *> $null
 $ErrorActionPreference = $prevEap
-foreach ($f in 'performance_mode.ps1') { Remove-Item -LiteralPath (Join-Path $InstallDir $f) -Force -ErrorAction SilentlyContinue }
+foreach ($f in 'performance_mode.ps1', 'collect_report.ps1', 'check_and_fix.ps1') { Remove-Item -LiteralPath (Join-Path $InstallDir $f) -Force -ErrorAction SilentlyContinue }
 Remove-Item -LiteralPath (Join-Path $InstallDir 'CMP30HX-Gen3Set.exe') -Force -ErrorAction SilentlyContinue
 # The temporary VBIOS capture driver service is deleted by VbiosGrab itself; clean up if a run was interrupted.
 foreach ($svc in 'Cmp30hxVbiosGrab') {

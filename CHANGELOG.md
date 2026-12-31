@@ -1,5 +1,10 @@
 # 更新日志
 
+## v1.0.2 — 未发布（工作区）
+
+- 新增只读诊断工具 `Collect-Report.cmd` / `scripts/collect_report.ps1`：一键收集系统/UEFI/Secure Boot、显卡与驱动、GPU 注册表 profile、已安装文件、ESP 上的 EFI / `TPC.CFG` / EFI 日志（对照本次开机时间判断 EFI 有没有运行）、`bcdedit` 启动项、计划任务、`gen3-set.log` 等日志，并跑一次 `verify_display.ps1`；报告写到桌面 `CMP30HX-诊断报告-*.txt`。安装器会把脚本复制到 `C:\ProgramData\cmp-display\`。
+- 新增检查与修复工具 `Check-And-Fix.cmd` / `scripts/check_and_fix.ps1`：检查后自动修复能在 Windows 内安全处理的问题——释放残留 ESP 盘符、补写 `TPC.CFG=0`、补齐/纠正 GPU 显示 profile 注册表键与 `vbios` 覆盖（并移除残留旧键/高危键）、重新注册/启用 `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` 任务、禁用冲突第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等）、重新布防 `BootNext`、立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20` 尝试拉起 Gen3；最后自动生成诊断报告。Secure Boot、Legacy 启动、主板不执行 BootNext、EFI/安装文件缺失等只能人工处理的项目会明确列出。
+
 ## v1.0.1 — 2026-12-31
 
 - GUI：打开 `CMP30HX-Setup.exe` 后不再自动开始安装；新增左下角“开始安装”按钮，打开后即可直接点右下角“恢复原状（卸载）”，不必先等安装跑完（issue #4）。`--uninstall`、`--resume`（抓取 VBIOS 后自动续装）或拖入 `.rom` 时仍自动开始。
