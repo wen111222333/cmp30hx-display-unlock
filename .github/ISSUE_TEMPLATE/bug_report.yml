@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         感谢反馈！为了让作者能直接定位问题，请尽量把下面的信息填全。
-        安装器出问题时请点“打开日志文件”，把 `setup-gui-*.log` 最后 50 行贴上来。
+        安装器出问题时请点“打开日志”，把 `setup-gui-*.log` 最后 50 行贴上来。
   - type: input
     id: gpu
     attributes:
@@ -59,5 +59,5 @@ body:
       options:
         - label: 我使用的是 Releases 里的最新版（不是旧网盘包）
           required: true
-        - label: 我已看过 README 的常见问题
+        - label: 我已看过 README 与使用说明（docs/USAGE.md）里的已知限制
           required: true
