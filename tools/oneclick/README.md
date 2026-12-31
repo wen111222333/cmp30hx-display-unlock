@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.5)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.6)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -53,7 +53,7 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.0.5): a **status panel** at the top (device name/status, driver
+Window layout (v1.0.6): a **status panel** at the top (device name/status, driver
 version + Display Attached/Active, `nvlddmkm.sys` signature - NVIDIA vs modified
 - PCIe link via `CMP30HX-Gen3Set.exe --status`, Fast Startup / PCIe ASPM,
 last `verify-last.txt` summary, task states + trigger count), the live log box
@@ -66,8 +66,24 @@ below it, and a bottom button row:
 - **检查与修复** runs `scripts\check_and_fix.ps1` (reports on the Desktop);
 - **切 Gen3** / **切 Gen2** run `scripts\set_pcie_gen.ps1 -Gen 3|2` (Gen2 asks
   for confirmation; Gen3->Gen2 takes effect after the next reboot);
+- **收集报告** runs `scripts\collect_reports.ps1`: packs the newest desktop
+  reports (检查与修复 / 诊断报告), work reports + `setup-gui-*.log`, `gen3-set.log`,
+  `display-autostart.log`, `verify-last.txt`, `power-before-unlock.json`, a live
+  `status-summary.txt` and `nvidia-smi.csv` into
+  `Desktop\CMP30HX-报告包-yyyyMMdd-HHmmss.zip`;
+- **救急恢复** asks for confirmation, then runs `scripts\emergency_restore.ps1`
+  (no EFI / driver / Python needed): deletes CMP30HX-* tasks, removes ESP
+  `\EFI\30HX\BOOTX64.EFI` + `DISPLAY.EFI` + `TPC/REBAR/GEN3.CFG`, clears BootNext
+  and the `CMP30HX NOFLR Display` firmware entry, restores
+  `backup\reg-before-display.reg` then removes our profile values, and restores
+  Fast Startup / PCIe ASPM originals; afterwards offers 立即重启 / 稍后重启
+  (keeps `vbios.rom` and the self-signed cert);
 - **打开日志文件** opens the current log (install / restore / utility runs each
   write `work\setup-gui-<mode>-<timestamp>.log`).
+
+The utility row (刷新状态 / 跑分·自检 / 检查与修复 / 切 Gen3 / 切 Gen2 / 收集报告 /
+救急恢复) sits above the bottom row (开始安装或立即重启 / 稍后重启 / 打开日志文件 /
+恢复原状（卸载）).
 
 Utility buttons are disabled while a run is in progress; on finish the status
 line reports success/failure, the log button appears and the status panel is
@@ -116,13 +132,14 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 ```
 
 Change the version string in `CMP30HXSetup.cs` (`title.Text`, currently
-`… v1.0.5`) and `CHANGELOG.md` when releasing. v1.0.5 has five checkboxes:
+`… v1.0.6`) and `CHANGELOG.md` when releasing. v1.0.6 has five checkboxes:
 开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
 (关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
 `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
 to `build_and_install.ps1`; the utility buttons call `status_summary.ps1`,
-`verify_display.ps1` + `bench_gpu.py`, `check_and_fix.ps1` and
-`set_pcie_gen.ps1` from `scripts\` (or `C:\ProgramData\cmp-display\`).
+`verify_display.ps1` + `bench_gpu.py`, `check_and_fix.ps1`, `set_pcie_gen.ps1`,
+`collect_reports.ps1` and `emergency_restore.ps1` from `scripts\` (or
+`C:\ProgramData\cmp-display\`).
 
 ## Tested
 
@@ -138,4 +155,13 @@ the Gen3 稳定性 checkbox; launched elevated on the test machine and the statu
 panel was verified to show device, driver+signature, PCIe Gen3 x16, power
 settings, last verification PASS and tasks (4 triggers); the bench command
 (verify_display.ps1 + bench_gpu.py) was verified from the shell; the button
-clicks themselves were not automated in the elevated window.
+clicks themselves were not automated in the elevated window. v1.0.6
+(2027-01-01): rebuilt with csc (34,304 bytes, SHA-256
+`5909d0abd33545c1353131277dcee4c92f222f2d1bea915e8ef02aa060f70ab9`) after adding
+收集报告 and 救急恢复 buttons (utility row moved above the bottom row, log box
+shortened); launched elevated and all 17 controls (5 checkboxes, status panel,
+7 utility buttons, 开始安装 / 恢复原状) were verified via UI Automation;
+`collect_reports.ps1` produced a 14-file zip from the shell and
+`emergency_restore.ps1` was run end-to-end (tasks, ESP EFI+CFG, firmware entry,
+registry profile, power settings all cleaned/restored) followed by a successful
+reinstall.

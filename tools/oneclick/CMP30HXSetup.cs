@@ -59,6 +59,8 @@ class MainForm : Form
     Button btnCheckFix;
     Button btnGen3;
     Button btnGen2;
+    Button btnCollect;
+    Button btnEmergency;
     TextBox infoBox;
     CheckBox chkPower;
     CheckBox chkTpc;
@@ -129,7 +131,7 @@ class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.5";
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.6";
         title.Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold);
         title.AutoSize = true;
         title.Location = new Point(18, 10);
@@ -233,7 +235,7 @@ class MainForm : Form
         logBox.Font = new Font("Consolas", 9f);
         logBox.BackColor = Color.FromArgb(250, 250, 250);
         logBox.Location = new Point(20, 278);
-        logBox.Size = new Size(920, 292);
+        logBox.Size = new Size(920, 244);
         logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(logBox);
 
@@ -285,43 +287,59 @@ class MainForm : Form
 
         btnRefresh = new Button();
         btnRefresh.Text = "刷新状态";
-        btnRefresh.Size = new Size(80, 38);
-        btnRefresh.Location = new Point(344, 582);
+        btnRefresh.Size = new Size(80, 34);
+        btnRefresh.Location = new Point(20, 532);
         btnRefresh.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnRefresh.Click += delegate { RefreshStatus(); };
         Controls.Add(btnRefresh);
 
         btnBench = new Button();
         btnBench.Text = "跑分/自检";
-        btnBench.Size = new Size(92, 38);
-        btnBench.Location = new Point(432, 582);
+        btnBench.Size = new Size(90, 34);
+        btnBench.Location = new Point(104, 532);
         btnBench.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnBench.Click += delegate { StartBench(); };
         Controls.Add(btnBench);
 
         btnCheckFix = new Button();
         btnCheckFix.Text = "检查与修复";
-        btnCheckFix.Size = new Size(98, 38);
-        btnCheckFix.Location = new Point(532, 582);
+        btnCheckFix.Size = new Size(96, 34);
+        btnCheckFix.Location = new Point(198, 532);
         btnCheckFix.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnCheckFix.Click += delegate { StartCheckFix(); };
         Controls.Add(btnCheckFix);
 
         btnGen3 = new Button();
         btnGen3.Text = "切 Gen3";
-        btnGen3.Size = new Size(68, 38);
-        btnGen3.Location = new Point(638, 582);
+        btnGen3.Size = new Size(68, 34);
+        btnGen3.Location = new Point(298, 532);
         btnGen3.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnGen3.Click += delegate { SwitchGen(3); };
         Controls.Add(btnGen3);
 
         btnGen2 = new Button();
         btnGen2.Text = "切 Gen2";
-        btnGen2.Size = new Size(68, 38);
-        btnGen2.Location = new Point(714, 582);
+        btnGen2.Size = new Size(68, 34);
+        btnGen2.Location = new Point(370, 532);
         btnGen2.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnGen2.Click += delegate { SwitchGen(2); };
         Controls.Add(btnGen2);
+
+        btnCollect = new Button();
+        btnCollect.Text = "收集报告";
+        btnCollect.Size = new Size(88, 34);
+        btnCollect.Location = new Point(444, 532);
+        btnCollect.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnCollect.Click += delegate { StartCollect(); };
+        Controls.Add(btnCollect);
+
+        btnEmergency = new Button();
+        btnEmergency.Text = "救急恢复";
+        btnEmergency.Size = new Size(88, 34);
+        btnEmergency.Location = new Point(536, 532);
+        btnEmergency.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnEmergency.Click += delegate { StartEmergencyRestore(); };
+        Controls.Add(btnEmergency);
 
         // Do not start installing just because the window opened: users who only
         // want to restore an existing install must be able to click 恢复原状 first
@@ -528,6 +546,8 @@ class MainForm : Form
         btnCheckFix.Enabled = false;
         btnGen3.Enabled = false;
         btnGen2.Enabled = false;
+        btnCollect.Enabled = false;
+        btnEmergency.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
         btnOpenLog.Visible = false;
@@ -589,6 +609,8 @@ class MainForm : Form
         btnCheckFix.Enabled = false;
         btnGen3.Enabled = false;
         btnGen2.Enabled = false;
+        btnCollect.Enabled = false;
+        btnEmergency.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
         btnOpenLog.Visible = false;
@@ -677,6 +699,32 @@ class MainForm : Form
             gen == 2 ? "正在切换 PCIe 目标到 Gen2..." : "正在切换 PCIe 目标到 Gen3（失败自动回退 Gen2）...");
     }
 
+    void StartCollect()
+    {
+        if (running) return;
+        string sp = FindInstalledOrRepo(@"scripts\collect_reports.ps1", "collect_reports.ps1");
+        if (sp == null) { MessageBox.Show(this, "找不到 collect_reports.ps1（请先安装，或把安装器放在仓库根目录）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        StartUtility("collect", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "'", "正在收集报告和日志（打包到桌面 CMP30HX-报告包-*.zip）...");
+    }
+
+    void StartEmergencyRestore()
+    {
+        if (running) return;
+        string sp = FindInstalledOrRepo(@"scripts\emergency_restore.ps1", "emergency_restore.ps1");
+        if (sp == null) { MessageBox.Show(this, "找不到 emergency_restore.ps1（请先安装，或把安装器放在仓库根目录）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        DialogResult r = MessageBox.Show(this,
+            "救急恢复（不依赖 EFI / 驱动 / Python）将立即：\r\n\r\n" +
+            "  • 删除计划任务 CMP30HX-DisplayBootNext / CMP30HX-Gen3Speed 等\r\n" +
+            "  • 移除 ESP 上的解锁 EFI（BOOTX64.EFI / DISPLAY.EFI）和 TPC/REBAR/GEN3.CFG\r\n" +
+            "  • 清 BootNext / 移除 CMP30HX NOFLR Display 固件启动项\r\n" +
+            "  • 还原显卡注册表显示 profile 备份（reg-before-display.reg）\r\n" +
+            "  • 还原快速启动 / PCIe ASPM 原值（power-before-unlock.json）\r\n\r\n" +
+            "保留 VBIOS 备份 vbios.rom。重启后回到未解锁状态。继续？",
+            "救急恢复（应急回滚）", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (r != DialogResult.Yes) return;
+        StartUtility("emergency", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "'", "正在救急恢复（移除 EFI/任务/启动项并还原注册表与省电设置）...");
+    }
+
     void StartUtility(string mode, string psCmd, string statusText)
     {
         if (running) return;
@@ -692,6 +740,8 @@ class MainForm : Form
         btnCheckFix.Enabled = false;
         btnGen3.Enabled = false;
         btnGen2.Enabled = false;
+        btnCollect.Enabled = false;
+        btnEmergency.Enabled = false;
         statusLabel.Text = statusText;
         statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
         AppendLog("");
@@ -743,8 +793,26 @@ class MainForm : Form
         btnCheckFix.Enabled = true;
         btnGen3.Enabled = true;
         btnGen2.Enabled = true;
-        if (opMode == "bench" || opMode == "checkfix" || opMode == "gen2" || opMode == "gen3")
+        btnCollect.Enabled = true;
+        btnEmergency.Enabled = true;
+        if (opMode == "bench" || opMode == "checkfix" || opMode == "gen2" || opMode == "gen3" || opMode == "collect" || opMode == "emergency")
         {
+            if (opMode == "emergency" && exitCode == 0)
+            {
+                statusLabel.Text = "救急恢复完成！重启后回到未解锁状态（VBIOS 备份保留）。";
+                statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+                AppendLog("");
+                AppendLog("========== EMERGENCY RESTORE COMPLETE ==========");
+                btnOpenLog.Visible = true;
+                btnLater.Text = "稍后重启";
+                btnLater.Visible = true;
+                btnReboot.Visible = true;
+                btnInstall.Visible = false;
+                btnReboot.Focus();
+                try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
+                RefreshStatus();
+                return;
+            }
             btnReboot.Visible = false;
             btnLater.Visible = false;
             btnInstall.Visible = true;
@@ -753,6 +821,7 @@ class MainForm : Form
                 if (opMode == "bench") { statusLabel.Text = "跑分 / 自检完成（结果见日志与上方状态）。"; }
                 else if (opMode == "checkfix") { statusLabel.Text = "检查与修复完成：报告已生成到桌面（CMP30HX-检查与修复-*.txt / 诊断报告-*.txt）。"; }
                 else if (opMode == "gen2") { statusLabel.Text = "已切换 PCIe 目标到 Gen2（从 Gen3 降级需重启生效）。"; }
+                else if (opMode == "collect") { statusLabel.Text = "报告包已生成到桌面（CMP30HX-报告包-*.zip），发给作者即可。"; }
                 else { statusLabel.Text = "已切换 PCIe 目标到 Gen3（失败自动回退 Gen2）。"; }
                 statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
             }
