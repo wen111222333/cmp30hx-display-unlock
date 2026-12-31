@@ -1,6 +1,10 @@
 # 更新日志
 
-## v1.0.4 — 未发布（工作区）
+## v1.0.5 — 未发布（工作区）
+
+- README 排版整理（仅文档）：“检查与修复（合一）”改为 三步使用 / 自动检查并修复 / 只读诊断报告 / 只能人工处理 的表格化结构；“NOFLR 交接”改为 起点 → 为什么不能直接照搬到 30HX（对照表）→ 本仓库对 30HX 的适配（原创部分）→ 文档链接。
+
+## v1.0.4 — 2026-12-31
 
 - 文档：`docs/NOFLR.md` 与 README 明确说明——30HX 的 NOFLR 交接起自 40HX（TU106）的 NOFLR / 显示解锁工作（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`，以及 `nv-uefi-unlocker` 跳过 FLR 的思路）；**因为 40HX 的 NOFLR 交接直接用在 30HX 上有两个具体问题**（① Booter staging 窗口 `IMAGE_BYTES = 0x1bfadc8` 压到 TU116 驱动 ACR 落点导致 Code 43；② 照搬 40HX 的 PROG / P-State 时钟表与 DP `before_lt` 脚本补丁导致 120/144 Hz 闪屏），**所以**本仓库做了针对 30HX 的适配（2 MiB Booter staging 窗口、最小 5 写 payload、只补显示表不碰时钟表）。
 

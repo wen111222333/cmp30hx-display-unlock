@@ -79,7 +79,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 
 ## NOFLR 交接
 
-**NOFLR 交接**起自 40HX（TU106）的 NOFLR / 显示解锁工作（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`）。但 40HX 的 NOFLR 交接直接用在 30HX（TU116）上会有问题：Booter staging 窗口（`IMAGE_BYTES = 0x1bfadc8`）撞上 TU116 Windows 驱动的 ACR 落点导致 Code 43，照搬 40HX 的显示时钟表 / DP 脚本补丁会导致 120 / 144 Hz 闪屏。所以本仓库做了针对 30HX 的适配。EFI 不做交棒前的 PCIe FLR——FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。NOFLR 的关键是把 Booter staging WPR 窗口从 `0x1bfadc8` 缩到 2 MiB（`IMAGE_BYTES = 0x200000`），避开 TU116 Windows 驱动的 ACR 落点，同一次开机即可完成驱动初始化；显示侧只做 5 次特权写的最小解锁，再靠只补显示表的 `vbios` 覆盖和官方 RM 键点亮 DP。与 40HX（TU106）显示解锁方案的差异见 [`docs/NOFLR.md`](docs/NOFLR.md)。
+**起点**：NOFLR 交接（不做交棒前的 PCIe FLR，让易失的显示解锁状态直接带入 Windows）起自 40HX（TU106）的 NOFLR / 显示解锁工作（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`，以及 `nv-uefi-unlocker` 跳过 FLR 的通用思路）。FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。
+
+**为什么不能直接照搬到 30HX（TU116）**：
+
+| 40HX 的 NOFLR 交接 | 直接用在 30HX 上的问题 |
+|---|---|
+| Booter staging WPR 窗口 `IMAGE_BYTES = 0x1bfadc8`（窗口 `[FB-32MiB, FB-1MiB)`） | 压到 TU116 Windows 驱动的 ACR 落点，残留的 staging WPR 挡住 ACR → 同一次开机驱动初始化失败（Code 43） |
+| 40HX 原厂时钟表不可用，必须重建 PROG / P-State 时钟表，并重写 DP `before_lt` 脚本与模拟 PHY 参数 | 30HX 原厂时钟表本身可用；照搬这些补丁会让 120 / 144 Hz 偶发闪屏 |
+
+**本仓库对 30HX 的适配（原创部分）**：
+
+- **2 MiB Booter staging 窗口**：`IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `0x200000`，窗口变为 `[FB-6MiB, FB-1MiB)`，避开 TU116 驱动的 ACR 落点，不做 FLR 也能同一次开机完成初始化；
+- **最小 5 写显示 payload**：`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前关回门控；
+- **只补显示表、不碰时钟表**：BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`，保留 30HX 原厂时钟表；
+- **配套**：CPU-RM legacy 模式 + 官方 RM 显示键 + 只补显示表的 `vbios` 注册表覆盖 + 一次性 `BootNext`（`BootOrder` 保持 Windows 第一）。
+
+完整原理、证据与和 40HX 方案的逐项差异见 [`docs/NOFLR.md`](docs/NOFLR.md)；实验记录见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
 ## 闪屏
 
@@ -96,32 +112,53 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 
 ## 检查与修复（合一）：`Check-And-Fix.cmd`
 
-压缩包根目录的 `Check-And-Fix.cmd`（或管理员 PowerShell 运行 `scripts\check_and_fix.ps1`）一次性完成 **检查 → 修复 → 生成诊断报告**。双击会自动申请管理员权限，约 10~30 秒，日志里的用户名会自动脱敏。
+装好后如果重启 **DP 不亮 / PCIe 没到 Gen3 / 任务或卸载异常**，双击压缩包根目录的 **`Check-And-Fix.cmd`** 运行一次即可：自动完成 **检查 → 修复 → 生成报告**（约 10~30 秒，自动申请管理员权限）。
 
-### 1. 检查并自动修复（Windows 内能安全处理的）
+### 三步使用
 
-- 释放残留的 ESP 盘符（`Q:/R:/S:/T:/W:/V:/U:` 中指向 EFI 分区的盘符）；
-- 补写缺失或内容不对的 `\EFI\40HX\TPC.CFG=0`（原厂 22 SM）；
-- 补齐 / 纠正 GPU 显示 profile 的 17 个注册表键，重写不一致的 `vbios` 覆盖，移除残留旧键（`DevicesConnected`、`RmDisableGsp`、`RmDisableDisplay`、`EdidLock`）与高危键（`RmDisableSec2` 等）；
-- 重新注册 / 启用 `CMP30HX-DisplayBootNext`、`CMP30HX-Gen3Speed`；
-- 禁用冲突的第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等，不动本仓库的四个任务）；
-- 重新布防 `BootNext`，并立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20` 尝试拉起 Gen3。
+| 步骤 | 做什么 | 结果 |
+|---|---|---|
+| 1 | 双击 `Check-And-Fix.cmd` | 自动检查并修复 Windows 内能修的问题 |
+| 2 | 等它跑完 | 桌面生成 `CMP30HX-检查与修复-日期.txt` 和 `CMP30HX-诊断报告-日期.txt` |
+| 3 | 把桌面这两个文件发给作者 | 用于定位 / 确认 |
 
-只能在 Windows 外处理的会被列为“需人工”：Secure Boot 开启（去 BIOS 关闭）、Legacy/CSM 启动（改纯 UEFI）、主板不执行 `BootNext`（启动菜单手动选 `CMP30HX NOFLR Display` 验证 / BIOS 置顶启动项）、ESP 没有 `BOOTX64.EFI` 或安装文件缺失（重跑安装器）、EFI 日志缺 `HANDOFF_READY`。工具不刷写 SPI / 熔丝、不改 `BootOrder`、不动驱动文件。
+### ① 自动检查并修复（Windows 内能安全处理的）
 
-### 2. 生成只读诊断报告
+| 检查项 | 自动处理 |
+|---|---|
+| 残留 ESP 盘符（`Q:/R:/S:/T:/W:/V:/U:` 指向 EFI 分区） | 释放 |
+| `\EFI\40HX\TPC.CFG` 缺失 / 内容不对 | 写回 `CMP30HX_TPC_UNLOCK_V1=0`（原厂 22 SM） |
+| GPU 显示 profile 的 17 个注册表键 | 补齐 / 纠正 |
+| 残留旧键 / 高危键 | 删除 `DevicesConnected`、`RmDisableGsp`、`RmDisableDisplay`、`EdidLock` 及 `RmDisableSec2` 等 |
+| `vbios` 覆盖缺失或与 `30hx-display-override-final.rom` 不一致 | 按安装文件重写 |
+| `CMP30HX-DisplayBootNext`、`CMP30HX-Gen3Speed` 任务 | 缺失则重注册；被禁用则启用 |
+| 冲突第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等） | 禁用（不动本仓库的四个任务） |
+| `BootNext` 没布防 | 重新执行 `display_bootnext_arm.py` |
+| PCIe 没到 Gen3 | 立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20` 尝试拉起 |
 
-修复完成后自动采集，在桌面生成 `CMP30HX-诊断报告-日期.txt`（备份到 `C:\ProgramData\cmp-display\work\report-*.txt`），内容包括：
+### ② 生成只读诊断报告
 
-- 系统 / UEFI 或 Legacy 启动 / Secure Boot / `powercfg /a`；
-- 显示设备、`nvidia-smi` 及其关键字段（GSP Firmware Version、Display Active）；
-- GPU 显示类注册表键：`vbios` 长度与 SHA-256、全部 RM 键、残留旧键、高危键；
-- 已安装文件哈希；ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行（临时挂载 ESP，读完立即卸载）；
-- `bcdedit` 固件启动项、`CMP30HX-*` 计划任务状态、`gen3-set.log` / `display-autostart.log` / `verify-last.txt` / 最新安装日志；
-- 自动跑一次 `verify_display.ps1`；
-- 自动判读：Secure Boot 是否开启、最新 EFI 日志时间 vs 本次开机时间（EFI 是否运行过）、GSP 是否 N/A、Display Active、是否有高危键。
+桌面生成 `CMP30HX-诊断报告-日期.txt`（备份在 `C:\ProgramData\cmp-display\work\report-*.txt`），包含：
 
-修复过程与结果同时写入桌面 `CMP30HX-检查与修复-日期.txt`。
+- 系统 / UEFI 或 Legacy 启动 / Secure Boot / `powercfg /a`
+- 显示设备、`nvidia-smi` 关键字段（GSP Firmware Version、Display Active）
+- GPU 注册表：`vbios` 长度与 SHA-256、全部 RM 键、残留旧键、高危键
+- ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行（临时挂载 ESP，读完立即卸载）
+- `bcdedit` 固件启动项、`CMP30HX-*` 计划任务状态、`gen3-set.log` / `display-autostart.log` / `verify-last.txt` / 最新安装日志
+- 自动跑一次 `verify_display.ps1`
+- **自动判读**：Secure Boot 是否开启；最新 EFI 日志时间与本次开机时间对比（EFI 是否运行过）；GSP 是否 N/A；Display Active；是否有高危键
+
+### ③ 只能人工处理的（会列在“需人工”里）
+
+- **Secure Boot 开启** → 进 BIOS 关闭（未签名 EFI 会被固件拦截）
+- **Legacy / CSM 启动** → 改纯 UEFI 后重装
+- **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或在 BIOS 里把该启动项置顶
+- **ESP 没有 `BOOTX64.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`
+- **EFI 日志缺 `HANDOFF_READY`** → EFI 跑了但交接失败，附诊断报告
+
+> 不刷写 SPI / 熔丝、不改 `BootOrder`、不动驱动文件；日志里的用户名会自动脱敏。修复过程与结果同时写入桌面 `CMP30HX-检查与修复-日期.txt`。
+
+管理员 PowerShell 等价命令：`powershell -ExecutionPolicy Bypass -File scripts\check_and_fix.ps1`
 
 ## 兼容性与已知限制
 
