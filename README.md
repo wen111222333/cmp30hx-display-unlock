@@ -131,7 +131,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 
 ## 来源与致谢
 
-本仓库原创部分（30HX 显示解锁 EFI 补丁、结构驱动的 VBIOS 补丁生成器、一键安装 / 还原工具、开核策略与提醒）采用 GPL-2.0。UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker（MIT）、physicsdolphin/nv-uefi-unlocker（GPL-2.0）、cat3399/cmp40hx-display-unlock 等；注册表 `vbios` 覆盖与 RM 键（`RMDisableOptimalPowerForPadlinkPll`、`RMI2cValidatedPortMask` 等）沿用上述项目的做法。第三方组件与许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`licenses/`](licenses/)。转载或二次打包请保留本仓库链接并注明来源。
+本仓库原创部分（30HX 显示解锁 EFI 补丁、结构驱动的 VBIOS 补丁生成器、一键安装 / 还原工具、开核策略与提醒）采用 GPL-2.0。UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker（MIT）、physicsdolphin/nv-uefi-unlocker（GPL-2.0）、cat3399/cmp40hx-display-unlock 等；注册表 `vbios` 覆盖与 RM 键（`RMDisableOptimalPowerForPadlinkPll`、`RMI2cValidatedPortMask` 等）沿用上述项目的做法。第三方组件与许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`licenses/`](licenses/)。本仓库采用 GPL-2.0，转载或二次打包时请遵循许可证并保留出处；方便的话也欢迎附上本仓库链接。
 
 ## 免责声明
 
