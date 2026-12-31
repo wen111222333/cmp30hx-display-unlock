@@ -2,7 +2,7 @@
 
 面向 NVIDIA CMP 30HX（TU116，PCI 设备 ID `10de:2189`，6 GiB）的纯软件显示输出解锁项目：点亮 DP / DVI 输出、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核，并提供从安装到还原的一键工具。不刷写 VBIOS、不写熔丝、不改 `nvlddmkm.sys`。
 
-- **一键安装器（Windows）** — `CMP30HX-Setup.exe`（GUI v1.0.5）：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”、“ReBAR（实验性）”、“Secure Boot 自签（高级）”、“EFI Gen3 阶段（默认开）”和“Gen3 稳定性：关快速启动 + ASPM（默认开）”选项以及“恢复原状（卸载）”；窗口顶部有**状态面板**（设备、驱动+签名、PCIe 链路、省电设置、最近自检、计划任务），工具按钮有**刷新状态 / 跑分·自检 / 检查与修复 / 切 Gen3 / 切 Gen2 / 收集报告 / 救急恢复**。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
+- **一键安装器（Windows）** — `CMP30HX-Setup.exe`（GUI v1.0.7，简化美化版）：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。深蓝标题栏 + 状态条 + 简洁**状态卡片**（设备、驱动+签名、PCIe 链路、省电/最近自检、计划任务）；“开核 / ReBAR（实验性）/ Secure Boot 自签（高级）/ EFI Gen3 阶段（默认开）/ Gen3 稳定性：关快速启动 + ASPM（默认开）”收在右上角**高级选项**里（默认折叠，不改就是推荐默认）；工具按钮有**刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 切 Gen3 / 切 Gen2**，主按钮为“开始安装 / 恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
 - **显示解锁** — 开机前由 EFI（`\EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子；Windows 通过注册表 `vbios` 覆盖补回被矿卡 VBIOS 删空的显示表，驱动点亮 30HX 的 DP 口。EFI 构建见 [`efi/README.md`](efi/README.md)，VBIOS 补丁见 [`vbios/README.md`](vbios/README.md)。
 - **PCIe Gen3** — 开机任务 `CMP30HX-Gen3Speed` 调用 `CMP30HX-Gen3Set.exe`，经 RM `BUS_SET_PCIE_SPEED(3)` 把链路从 Gen1/Gen2 切到 Gen3 x16。见 [`tools/gen3set/README.md`](tools/gen3set/README.md)。
 - **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可能可直接用（未逐一实测）。
@@ -56,18 +56,19 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ### 界面选项
 
-- **开始安装**（左下角）— 打开安装器后不会自动开始安装；确认右上角“开核”/“ReBAR”/“Secure Boot”/“EFI Gen3”选项后点它开始。只想要卸载的话，打开后直接点右下角“恢复原状（卸载）”即可，不用先安装一遍（`--uninstall` / `--resume` / 拖入 `.rom` 启动时才会自动开始）。
+- **高级选项 ▾**（右上角）— 默认折叠，只显示推荐默认值（开核关、ReBAR 关、自签关、EFI Gen3 开、Gen3 稳定性开）；点开后有 5 个复选框，按需调整。
+- **开始安装**（左下角）— 打开安装器后不会自动开始安装；确认“高级选项”里的选项后点它开始。只想要卸载的话，打开后直接点右下角“恢复原状（卸载）”即可，不用先安装一遍（`--uninstall` / `--resume` / 拖入 `.rom` 启动时才会自动开始）。
 - **开核：同时解锁 TPC/SM**（右上角，默认不勾选）— 默认按原厂 22 SM 安装。勾选后会在安装前弹出“开核提醒”；点“否”本次仍按 22 SM 安装。开核可能带来功耗/温度升高、跑分变低或个别卡不稳定。
 - **ReBAR：8 GiB（实验性）**（右上角，默认不勾选）— 勾选后会在安装前弹出“ReBAR 提醒”；需要 BIOS 打开 Above 4G Decoding 并留出 8 GiB 对齐的空闲 MMIO 空间，否则 EFI 会跳过（保持原 BAR）。万一开启后系统进不去，可在 WinRE 里删除 ESP 的 `\EFI\40HX\REBAR.CFG` 或重跑安装器取消勾选。不需要 ReBAR 就保持不勾选（或传 `--no-rebar`）。
 - **Secure Boot：自签 EFI（高级）**（右上角，默认不勾选）— 勾选后会在安装前弹出提醒：安装器会给 ESP 上的显示 EFI 自签，并提示你到 BIOS 里追加 `CMP30HX-SB.cer`。不勾选则保持未签名（Secure Boot 需关闭）；不需要就保持不勾选（或传 `--no-sign-efi`）。
 - **EFI Gen3 阶段（推荐）**（右上角，默认勾选）— 写 `\EFI\40HX\GEN3.CFG=1`：`BOOTX64.EFI` 先做 EFI 阶段 Gen3（4 门 + 策略/TLS + post-FLR）再链到 `DISPLAY.EFI` 做显示解锁。不勾选则写 `=0`，只用 Windows 任务设 Gen3；命令行 `--efi-gen3` / `--no-efi-gen3`，脚本 `-NoEfiGen3`。
 - **Gen3 稳定性：关快速启动 + ASPM**（右上角，默认勾选）— 安装时关闭快速启动和 PCIe ASPM（原值保存到 `power-before-unlock.json`，卸载时恢复）；不勾选传 `-NoPowerTweaks`，不改这两项；命令行 `--power-tweaks` / `--no-power-tweaks`。
-- **状态面板 / 刷新状态** — 顶部面板显示：30HX 设备名与 PnP 状态、驱动版本/Display Attached·Active/P-State/频率/功耗、`nvlddmkm.sys` 签名者（NVIDIA 原签 vs 修改版，建议 RainCandy 621.72 但不强制）、PCIe 链路（`CMP30HX-Gen3Set.exe --status`）、快速启动/ASPM、最近一次 `verify-last.txt`、计划任务状态和触发器数量；点“刷新状态”重新读取（脚本 `scripts\status_summary.ps1`，也可手动运行）。
+- **状态卡片 / 刷新状态** — 顶部白色卡片显示 4–5 行摘要：30HX 设备名与 PnP 状态、驱动版本 + 签名（NVIDIA 原签 / 修改版，建议 RainCandy 621.72 但不强制）+ 显示 Attached/Active + 当前频率、PCIe 链路（`CMP30HX-Gen3Set.exe --status`，如 `Gen3 x16（max Gen3 / cap Gen3）`）、快速启动/ASPM + 最近一次自检 `PASS`、计划任务状态和触发器数量；点“刷新状态”重新读取（脚本 `scripts\status_summary.ps1 -Compact`，不加 `-Compact` 是完整版，均可手动运行）。
 - **跑分/自检** — 依次运行 `verify_display.ps1` 和 `bench_gpu.py`，输出实时日志。
 - **检查与修复** — 直接运行 `scripts\check_and_fix.ps1`（桌面生成报告，见下文）。
-- **切 Gen3 / 切 Gen2** — 调用 `scripts\set_pcie_gen.ps1 -Gen 3|2`；切 Gen2 会先确认，从 Gen3 降级需重启生效。
 - **收集报告** — 调用 `scripts\collect_reports.ps1`：把最新的桌面报告（检查与修复 / 诊断报告）、`work` 日志（`report-*` / `checkfix-*` / `setup-gui-*.log`）、`gen3-set.log`、`display-autostart.log`、`verify-last.txt`、`power-before-unlock.json`、实时 `status-summary.txt` 和 `nvidia-smi.csv` 打包成桌面的 `CMP30HX-报告包-日期.zip`，发给作者即可。
 - **救急恢复** — 确认后调用 `scripts\emergency_restore.ps1`（不依赖 EFI / 驱动 / Python，WinRE / 安全模式也能用；根目录也有 `Emergency-Restore.cmd`）：删 `CMP30HX-*` 任务、移 ESP 上的 `BOOTX64.EFI` / `DISPLAY.EFI` 和 `TPC/REBAR/GEN3.CFG`、清 `BootNext` 与 `CMP30HX NOFLR Display` 固件项、还原注册表备份并移除 profile 键值、还原快速启动 / PCIe ASPM 原值；完成后提供“立即重启 / 稍后重启”。保留 `vbios.rom` 与自签证书。
+- **切 Gen3 / 切 Gen2** — 调用 `scripts\set_pcie_gen.ps1 -Gen 3|2`；切 Gen2 会先确认，从 Gen3 降级需重启生效。
 - **恢复原状（卸载）**（右下角）— 移除 EFI、启动项、计划任务、`TPC.CFG` 与注册表设置，保留 `C:\ProgramData\cmp-display\vbios.rom`，可以随时重装。等效于 `CMP30HX-Setup.exe --uninstall`。
 - **打开日志文件** — `C:\ProgramData\cmp-display\work\setup-gui-*.log`。
 

@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.6)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.7)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -53,11 +53,21 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.0.6): a **status panel** at the top (device name/status, driver
-version + Display Attached/Active, `nvlddmkm.sys` signature - NVIDIA vs modified
-- PCIe link via `CMP30HX-Gen3Set.exe --status`, Fast Startup / PCIe ASPM,
-last `verify-last.txt` summary, task states + trigger count), the live log box
-below it, and a bottom button row:
+Window layout (v1.0.7, simplified/restyled): a dark blue **header banner** (title,
+"一键安装 / 恢复 · v1.0.7", one-line subtitle); a status line with the
+**高级选项 ▾** toggle button on the right; a compact white **status card**
+(4-5 lines via `status_summary.ps1 -Compact`: device, driver + modified/NVIDIA
+signature + Display Attached/Active + clock, PCIe link, Fast Startup/ASPM +
+last verification, task states + trigger count when elevated); a white log box;
+a flat **utility row** (刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 /
+切 Gen3 / 切 Gen2, 32 px high, light grey; 救急恢复 uses amber text); and the
+bottom primary row (**开始安装** blue filled / **立即重启** green filled on the
+same slot, **稍后重启**, **打开日志**, **恢复原状（卸载）** red outline on the right).
+The five checkboxes (开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段, Gen3 稳定性)
+are collapsed inside **高级选项** by default (two-column white panel); the status
+card, log box and buttons re-layout when it is toggled or the window is resized.
+
+- **刷新状态** re-runs `scripts\status_summary.ps1 -Compact` and updates the card;
 
 - **开始安装** (bottom left) / **恢复原状（卸载）** (bottom right) as before;
 - **刷新状态** re-runs `scripts\status_summary.ps1` and updates the panel;
@@ -78,15 +88,11 @@ below it, and a bottom button row:
   `backup\reg-before-display.reg` then removes our profile values, and restores
   Fast Startup / PCIe ASPM originals; afterwards offers 立即重启 / 稍后重启
   (keeps `vbios.rom` and the self-signed cert);
-- **打开日志文件** opens the current log (install / restore / utility runs each
+- **打开日志** opens the current log (install / restore / utility runs each
   write `work\setup-gui-<mode>-<timestamp>.log`).
 
-The utility row (刷新状态 / 跑分·自检 / 检查与修复 / 切 Gen3 / 切 Gen2 / 收集报告 /
-救急恢复) sits above the bottom row (开始安装或立即重启 / 稍后重启 / 打开日志文件 /
-恢复原状（卸载）).
-
 Utility buttons are disabled while a run is in progress; on finish the status
-line reports success/failure, the log button appears and the status panel is
+line reports success/failure, the log button appears and the status card is
 refreshed.
 
 ## Command line
@@ -131,8 +137,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
   /out:..\..\CMP30HX-Setup.exe CMP30HXSetup.cs
 ```
 
-Change the version string in `CMP30HXSetup.cs` (`title.Text`, currently
-`… v1.0.6`) and `CHANGELOG.md` when releasing. v1.0.6 has five checkboxes:
+Change the version string in `CMP30HXSetup.cs` (`ver.Text`, currently
+`… v1.0.7`; the form title is `CMP 30HX 显示解锁 + PCIe Gen3`) and
+`CHANGELOG.md` when releasing. v1.0.7 has five checkboxes inside 高级选项:
 开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
 (关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
 `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
@@ -164,4 +171,10 @@ shortened); launched elevated and all 17 controls (5 checkboxes, status panel,
 `collect_reports.ps1` produced a 14-file zip from the shell and
 `emergency_restore.ps1` was run end-to-end (tasks, ESP EFI+CFG, firmware entry,
 registry profile, power settings all cleaned/restored) followed by a successful
-reinstall.
+reinstall. v1.0.7 (2027-01-01): rebuilt with csc (36,352 bytes, SHA-256
+`0ef9a840f1d4d2a1393d7072836ea664084fdec96030d3c479fec5942ec3c306`) with the
+simplified layout (header banner, collapsible 高级选项, compact 4-5 line status
+card via `-Compact`, flat buttons); launched elevated and screenshotted
+(collapsed), and an asInvoker test build was used to click 高级选项 (panel
+opens, status card/log shift down) and 收集报告 (report zip created on the
+Desktop); layout re-verification via screenshot.

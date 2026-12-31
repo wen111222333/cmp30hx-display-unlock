@@ -64,6 +64,9 @@ class MainForm : Form
     TextBox infoBox;
     CheckBox chkPower;
     CheckBox chkTpc;
+    Panel advPanel;
+    Button btnAdv;
+    bool advShown;
     CheckBox chkRebar;
     CheckBox chkSign;
     CheckBox chkEfiGen3;
@@ -123,239 +126,198 @@ class MainForm : Form
         }
 
         Text = "CMP 30HX 显示解锁 一键安装 / 恢复";
-        ClientSize = new Size(960, 660);
+        ClientSize = new Size(920, 680);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(880, 600);
-        BackColor = Color.White;
+        MinimumSize = new Size(820, 600);
+        BackColor = Color.FromArgb(243, 245, 249);
         Font = new Font("Microsoft YaHei UI", 9.5f);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.6";
-        title.Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold);
-        title.AutoSize = true;
-        title.Location = new Point(18, 10);
-        Controls.Add(title);
+        // ---- header banner ----
+        Panel header = new Panel();
+        header.Dock = DockStyle.Top;
+        header.Height = 64;
+        header.BackColor = Color.FromArgb(31, 78, 121);
+        Controls.Add(header);
 
-        // Optional TPC/SM core unlock (开核). Default OFF (stock 22 SM); the user
-        // must tick the box (or pass --tpc) to unlock 24 SM. Unchecked writes
-        // EFI\40HX\TPC.CFG = 0.
+        Label title = new Label();
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3";
+        title.Font = new Font("Microsoft YaHei UI", 14.5f, FontStyle.Bold);
+        title.ForeColor = Color.White;
+        title.AutoSize = true;
+        title.BackColor = Color.Transparent;
+        title.Location = new Point(18, 8);
+        header.Controls.Add(title);
+
+        Label ver = new Label();
+        ver.Text = "一键安装 / 恢复  ·  v1.0.7";
+        ver.Font = new Font("Microsoft YaHei UI", 9f);
+        ver.ForeColor = Color.FromArgb(198, 220, 242);
+        ver.AutoSize = true;
+        ver.BackColor = Color.Transparent;
+        ver.Location = new Point(22, 38);
+        header.Controls.Add(ver);
+
+        Label sub = new Label();
+        sub.Text = "不改 BIOS · 不写熔丝 · 自动找/抓 VBIOS · 随时恢复原状";
+        sub.Font = new Font("Microsoft YaHei UI", 8.5f);
+        sub.ForeColor = Color.FromArgb(198, 220, 242);
+        sub.AutoSize = true;
+        sub.BackColor = Color.Transparent;
+        sub.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        sub.Location = new Point(ClientSize.Width - 330, 40);
+        header.Controls.Add(sub);
+
+        // ---- status line + advanced toggle ----
+        statusLabel = new Label();
+        statusLabel.Text = "准备中...";
+        statusLabel.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+        statusLabel.AutoSize = false;
+        statusLabel.AutoEllipsis = true;
+        statusLabel.Location = new Point(20, 78);
+        statusLabel.Size = new Size(740, 24);
+        statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
+        statusLabel.BackColor = Color.Transparent;
+        Controls.Add(statusLabel);
+
+        btnAdv = MakeFlatButton("高级选项 ▾", 112, 28, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
+        btnAdv.Font = new Font("Microsoft YaHei UI", 8.5f);
+        btnAdv.Click += delegate
+        {
+            advShown = !advShown;
+            btnAdv.Text = advShown ? "收起高级选项 ▴" : "高级选项 ▾";
+            LayoutContent();
+        };
+        Controls.Add(btnAdv);
+
+        advPanel = new Panel();
+        advPanel.BackColor = Color.White;
+        advPanel.BorderStyle = BorderStyle.FixedSingle;
+        advPanel.Visible = false;
+        Controls.Add(advPanel);
+
+        // ---- advanced options (same defaults / flags as before) ----
         chkTpc = new CheckBox();
-        chkTpc.Text = "开核：同时解锁 TPC/SM";
+        chkTpc.Text = "开核：同时解锁 TPC/SM（22 → 24 SM）";
         chkTpc.AutoSize = false;
-        chkTpc.Size = new Size(260, 24);
-        chkTpc.Location = new Point(680, 4);
-        chkTpc.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkTpc.Size = new Size(300, 24);
+        chkTpc.Location = new Point(14, 10);
         chkTpc.Font = new Font("Microsoft YaHei UI", 9f);
         chkTpc.Checked = startTpc;
-        Controls.Add(chkTpc);
+        advPanel.Controls.Add(chkTpc);
 
-        // Optional experimental 8 GiB ReBAR (default OFF). The user must tick
-        // the box (or pass --rebar); unchecked writes EFI\40HX\REBAR.CFG = 0.
         chkRebar = new CheckBox();
         chkRebar.Text = "ReBAR：8 GiB（实验性）";
         chkRebar.AutoSize = false;
-        chkRebar.Size = new Size(260, 24);
-        chkRebar.Location = new Point(680, 28);
-        chkRebar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkRebar.Size = new Size(300, 24);
+        chkRebar.Location = new Point(14, 38);
         chkRebar.Font = new Font("Microsoft YaHei UI", 9f);
         chkRebar.Checked = startRebar;
-        Controls.Add(chkRebar);
+        advPanel.Controls.Add(chkRebar);
 
-        // Optional Secure Boot self-signing (default OFF): signs the ESP EFI with
-        // a self-signed code-signing cert and exports CMP30HX-SB.cer; the user must
-        // append the cert to BIOS Authorized Signatures (db) before enabling
-        // Secure Boot.
         chkSign = new CheckBox();
         chkSign.Text = "Secure Boot：自签 EFI（高级）";
         chkSign.AutoSize = false;
-        chkSign.Size = new Size(260, 24);
-        chkSign.Location = new Point(680, 52);
-        chkSign.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkSign.Size = new Size(300, 24);
+        chkSign.Location = new Point(14, 66);
         chkSign.Font = new Font("Microsoft YaHei UI", 9f);
         chkSign.Checked = startSign;
-        Controls.Add(chkSign);
+        advPanel.Controls.Add(chkSign);
 
-        // EFI-stage Gen3 (default ON): BOOTX64.EFI = Gen3 stage -> DISPLAY.EFI = display stage.
         chkEfiGen3 = new CheckBox();
         chkEfiGen3.Text = "EFI Gen3 阶段（推荐）";
         chkEfiGen3.AutoSize = false;
-        chkEfiGen3.Size = new Size(260, 24);
-        chkEfiGen3.Location = new Point(680, 76);
-        chkEfiGen3.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkEfiGen3.Size = new Size(300, 24);
+        chkEfiGen3.Location = new Point(326, 10);
         chkEfiGen3.Font = new Font("Microsoft YaHei UI", 9f);
         chkEfiGen3.Checked = startEfiGen3;
-        Controls.Add(chkEfiGen3);
+        advPanel.Controls.Add(chkEfiGen3);
 
-        // Gen3 stability tweaks (default ON): installer disables Fast Startup and
-        // PCIe ASPM (originals saved to power-before-unlock.json; uninstall restores).
         chkPower = new CheckBox();
-        chkPower.Text = "Gen3 稳定性：关快速启动 + ASPM";
+        chkPower.Text = "Gen3 稳定性：关快速启动 + ASPM（推荐）";
         chkPower.AutoSize = false;
-        chkPower.Size = new Size(260, 24);
-        chkPower.Location = new Point(680, 100);
-        chkPower.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkPower.Size = new Size(400, 24);
+        chkPower.Location = new Point(326, 38);
         chkPower.Font = new Font("Microsoft YaHei UI", 9f);
         chkPower.Checked = startPowerTweaks;
-        Controls.Add(chkPower);
+        advPanel.Controls.Add(chkPower);
 
-        Label sub = new Label();
-        sub.Text = "不改 BIOS、不写熔丝。自动找/抓 VBIOS 并安装；装好后可随时点右下角“恢复原状”还原（保留 VBIOS 备份）。";
-        sub.AutoSize = true;
-        sub.ForeColor = Color.DimGray;
-        sub.Location = new Point(20, 132);
-        Controls.Add(sub);
-
-        statusLabel = new Label();
-        statusLabel.Text = "准备中...";
-        statusLabel.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
-        statusLabel.AutoSize = true;
-        statusLabel.Location = new Point(20, 152);
-        statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
-        Controls.Add(statusLabel);
-
+        // ---- status card ----
         infoBox = new TextBox();
         infoBox.Multiline = true;
         infoBox.ReadOnly = true;
-        infoBox.ScrollBars = ScrollBars.Both;
+        infoBox.ScrollBars = ScrollBars.Vertical;
         infoBox.WordWrap = false;
         infoBox.Font = new Font("Microsoft YaHei UI", 9f);
-        infoBox.BackColor = Color.FromArgb(244, 248, 255);
-        infoBox.Location = new Point(20, 178);
-        infoBox.Size = new Size(920, 88);
-        infoBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        infoBox.BackColor = Color.White;
+        infoBox.BorderStyle = BorderStyle.FixedSingle;
         infoBox.Text = "正在读取当前状态...";
         Controls.Add(infoBox);
 
+        // ---- log ----
         logBox = new TextBox();
         logBox.Multiline = true;
         logBox.ReadOnly = true;
         logBox.ScrollBars = ScrollBars.Both;
         logBox.WordWrap = false;
         logBox.Font = new Font("Consolas", 9f);
-        logBox.BackColor = Color.FromArgb(250, 250, 250);
-        logBox.Location = new Point(20, 278);
-        logBox.Size = new Size(920, 244);
-        logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        logBox.BackColor = Color.White;
+        logBox.BorderStyle = BorderStyle.FixedSingle;
         Controls.Add(logBox);
 
-        btnInstall = new Button();
-        btnInstall.Text = "开始安装";
-        btnInstall.Size = new Size(116, 38);
-        btnInstall.Location = new Point(20, 582);
-        btnInstall.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        // ---- primary actions ----
+        btnInstall = MakeFlatButton("开始安装", 132, 40, Color.FromArgb(37, 99, 235), Color.White, Color.FromArgb(37, 99, 235));
+        btnInstall.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
         btnInstall.Click += delegate { StartFlow(); };
         Controls.Add(btnInstall);
 
-        btnReboot = new Button();
-        btnReboot.Text = "立即重启";
-        btnReboot.Size = new Size(116, 38);
-        btnReboot.Location = new Point(20, 582);
-        btnReboot.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnReboot = MakeFlatButton("立即重启", 132, 40, Color.FromArgb(22, 163, 74), Color.White, Color.FromArgb(22, 163, 74));
+        btnReboot.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
         btnReboot.Visible = false;
         btnReboot.Click += OnReboot;
         Controls.Add(btnReboot);
 
-        btnLater = new Button();
-        btnLater.Text = "稍后重启";
-        btnLater.Size = new Size(88, 38);
-        btnLater.Location = new Point(144, 582);
-        btnLater.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnLater = MakeFlatButton("稍后重启", 92, 40, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
         btnLater.Visible = false;
         btnLater.Click += delegate { Close(); };
         Controls.Add(btnLater);
 
-        btnOpenLog = new Button();
-        btnOpenLog.Text = "打开日志文件";
-        btnOpenLog.Size = new Size(96, 38);
-        btnOpenLog.Location = new Point(240, 582);
-        btnOpenLog.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnOpenLog = MakeFlatButton("打开日志", 100, 40, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
         btnOpenLog.Visible = false;
-        btnOpenLog.Click += delegate
-        {
-            try { Process.Start("notepad.exe", logFile); } catch { }
-        };
+        btnOpenLog.Click += delegate { try { Process.Start("notepad.exe", logFile); } catch { } };
         Controls.Add(btnOpenLog);
 
-        btnRestore = new Button();
-        btnRestore.Text = "恢复原状（卸载）";
-        btnRestore.Size = new Size(132, 38);
-        btnRestore.Location = new Point(808, 582);
-        btnRestore.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        btnRestore = MakeFlatButton("恢复原状（卸载）", 150, 40, Color.White, Color.FromArgb(185, 28, 28), Color.FromArgb(252, 165, 165));
+        btnRestore.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
         btnRestore.Click += delegate { StartRestore(); };
         Controls.Add(btnRestore);
 
-        btnRefresh = new Button();
-        btnRefresh.Text = "刷新状态";
-        btnRefresh.Size = new Size(80, 34);
-        btnRefresh.Location = new Point(20, 532);
-        btnRefresh.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnRefresh.Click += delegate { RefreshStatus(); };
-        Controls.Add(btnRefresh);
-
-        btnBench = new Button();
-        btnBench.Text = "跑分/自检";
-        btnBench.Size = new Size(90, 34);
-        btnBench.Location = new Point(104, 532);
-        btnBench.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnBench.Click += delegate { StartBench(); };
-        Controls.Add(btnBench);
-
-        btnCheckFix = new Button();
-        btnCheckFix.Text = "检查与修复";
-        btnCheckFix.Size = new Size(96, 34);
-        btnCheckFix.Location = new Point(198, 532);
-        btnCheckFix.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnCheckFix.Click += delegate { StartCheckFix(); };
-        Controls.Add(btnCheckFix);
-
-        btnGen3 = new Button();
-        btnGen3.Text = "切 Gen3";
-        btnGen3.Size = new Size(68, 34);
-        btnGen3.Location = new Point(298, 532);
-        btnGen3.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnGen3.Click += delegate { SwitchGen(3); };
-        Controls.Add(btnGen3);
-
-        btnGen2 = new Button();
-        btnGen2.Text = "切 Gen2";
-        btnGen2.Size = new Size(68, 34);
-        btnGen2.Location = new Point(370, 532);
-        btnGen2.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnGen2.Click += delegate { SwitchGen(2); };
-        Controls.Add(btnGen2);
-
-        btnCollect = new Button();
-        btnCollect.Text = "收集报告";
-        btnCollect.Size = new Size(88, 34);
-        btnCollect.Location = new Point(444, 532);
-        btnCollect.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnCollect.Click += delegate { StartCollect(); };
-        Controls.Add(btnCollect);
-
-        btnEmergency = new Button();
-        btnEmergency.Text = "救急恢复";
-        btnEmergency.Size = new Size(88, 34);
-        btnEmergency.Location = new Point(536, 532);
-        btnEmergency.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        // ---- utility row ----
+        btnRefresh = MakeUtil("刷新状态", 82); btnRefresh.Click += delegate { RefreshStatus(); }; Controls.Add(btnRefresh);
+        btnBench = MakeUtil("跑分/自检", 90); btnBench.Click += delegate { StartBench(); }; Controls.Add(btnBench);
+        btnCheckFix = MakeUtil("检查与修复", 96); btnCheckFix.Click += delegate { StartCheckFix(); }; Controls.Add(btnCheckFix);
+        btnCollect = MakeUtil("收集报告", 88); btnCollect.Click += delegate { StartCollect(); }; Controls.Add(btnCollect);
+        btnEmergency = MakeFlatButton("救急恢复", 88, 32, Color.White, Color.FromArgb(180, 83, 9), Color.FromArgb(252, 211, 77));
+        btnEmergency.Font = new Font("Microsoft YaHei UI", 8.5f);
         btnEmergency.Click += delegate { StartEmergencyRestore(); };
         Controls.Add(btnEmergency);
+        btnGen3 = MakeUtil("切 Gen3", 68); btnGen3.Click += delegate { SwitchGen(3); }; Controls.Add(btnGen3);
+        btnGen2 = MakeUtil("切 Gen2", 68); btnGen2.Click += delegate { SwitchGen(2); }; Controls.Add(btnGen2);
 
-        // Do not start installing just because the window opened: users who only
-        // want to restore an existing install must be able to click 恢复原状 first
-        // (issue #4). Auto-start only for the scripted flows: --uninstall,
-        // --resume (after the VBIOS dump reboot) or a dropped/passed .rom file.
+        // ---- events ----
         Shown += delegate
         {
+            LayoutContent();
             RefreshStatus();
             if (autoRestore) StartRestore();
             else if (autoResumed || vbios != null) StartFlow();
             else
             {
-                statusLabel.Text = "准备就绪：确认选项后点左下角“开始安装”，或点右下角“恢复原状（卸载）”。";
+                statusLabel.Text = "准备就绪：点“开始安装”，右上角“高级选项”可调整开核 / ReBAR / 自签 / EFI Gen3 / 省电。";
                 statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
             }
         };
+        Resize += delegate { LayoutContent(); };
         FormClosing += delegate(object s, FormClosingEventArgs e)
         {
             if (running)
@@ -364,6 +326,69 @@ class MainForm : Form
                 statusLabel.Text = "正在操作，请等待完成（不要关闭窗口）...";
             }
         };
+    }
+
+    static Button MakeFlatButton(string text, int w, int h, Color back, Color fore, Color border)
+    {
+        Button b = new Button();
+        b.Text = text;
+        b.Size = new Size(w, h);
+        b.FlatStyle = FlatStyle.Flat;
+        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderColor = border;
+        b.BackColor = back;
+        b.ForeColor = fore;
+        b.Font = new Font("Microsoft YaHei UI", 9f);
+        b.Cursor = Cursors.Hand;
+        b.UseVisualStyleBackColor = false;
+        return b;
+    }
+
+    static Button MakeUtil(string text, int w)
+    {
+        Button b = MakeFlatButton(text, w, 32, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
+        b.Font = new Font("Microsoft YaHei UI", 8.5f);
+        return b;
+    }
+
+    void LayoutContent()
+    {
+        if (infoBox == null || logBox == null) return;
+        int W = Math.Max(820, ClientSize.Width);
+        int H = Math.Max(600, ClientSize.Height);
+        if (btnAdv != null) btnAdv.Location = new Point(W - 20 - btnAdv.Width, 76);
+        if (statusLabel != null) statusLabel.Width = W - 40 - 124;
+        int y = 112;
+        if (advPanel != null)
+        {
+            advPanel.Visible = advShown;
+            if (advShown)
+            {
+                advPanel.Location = new Point(20, 112);
+                advPanel.Size = new Size(W - 40, 98);
+                y = 220;
+            }
+        }
+        infoBox.Location = new Point(20, y);
+        infoBox.Size = new Size(W - 40, 96);
+        int utilY = H - 134;
+        int logY = y + 104;
+        int logH = Math.Max(60, utilY - 12 - logY);
+        logBox.Location = new Point(20, logY);
+        logBox.Size = new Size(W - 40, logH);
+        int x = 20;
+        foreach (Button b in new Button[] { btnRefresh, btnBench, btnCheckFix, btnCollect, btnEmergency, btnGen3, btnGen2 })
+        {
+            if (b == null) continue;
+            b.Location = new Point(x, utilY);
+            x += b.Width + 8;
+        }
+        int bottomY = H - 88;
+        if (btnInstall != null) btnInstall.Location = new Point(20, bottomY);
+        if (btnReboot != null) btnReboot.Location = new Point(20, bottomY);
+        if (btnLater != null) btnLater.Location = new Point(20 + 132 + 10, bottomY);
+        if (btnOpenLog != null) btnOpenLog.Location = new Point(20 + 132 + 10 + 92 + 10, bottomY);
+        if (btnRestore != null) btnRestore.Location = new Point(W - 20 - btnRestore.Width, bottomY);
     }
 
     void AppendLog(string line)
@@ -641,7 +666,7 @@ class MainForm : Form
             if (sp == null) { infoBox.Text = "状态读取: 找不到 status_summary.ps1（请先安装，或把 CMP30HX-Setup.exe 放在仓库根目录）。"; return; }
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = "powershell.exe";
-            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "'\"";
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "' -Compact\"";
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
