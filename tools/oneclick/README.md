@@ -1,4 +1,4 @@
-# CMP30HX-Setup.exe (double-click GUI installer, v1.0.1)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.1)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -44,8 +44,11 @@ CMP30HX-Setup.exe --resume          used by the one-shot CMP30HX-DumpResume task
 
 ## Requirements (same as the script)
 
-Windows 10/11 with .NET Framework 4.x (built in), internet access, NVIDIA
-driver installed, and a CMP 30HX (`10de:2189`). A VBIOS dump is optional
+Windows 10/11 with .NET Framework 4.x (built in), internet access, a
+**modified (魔改) driver** for the 30HX installed (tested: RainCandy 621.72
+modified driver, device name `NVIDIA CMP 30HX (RainCandy Technology)`, CPU-RM;
+the official NVIDIA-signed driver was not made to work with the unlock - it may
+fail with Code 43), and a CMP 30HX (`10de:2189`). A VBIOS dump is optional
 (auto-captured). **Git, Python 3 and the Rust UEFI toolchain do not need to be
 preinstalled**: `build_and_install.ps1` downloads/installs what is missing under
 `C:\ProgramData\cmp-display`; `nv-uefi-unlocker` and crates are downloaded on

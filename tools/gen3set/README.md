@@ -48,7 +48,7 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ `
 ```
 
 The installer registers the SYSTEM AtStartup task `CMP30HX-Gen3Speed`
-(`CMP30HX-Gen3Set.exe --gen 3 --wait 120`) and disables the old
+(`CMP30HX-Gen3Set.exe --gen 3 --wait 120 --fallback-gen2`) and disables the old
 `CMP30HX-PCIe-Speed` task if present. `uninstall_display.ps1` removes the
 task and the exe.
 

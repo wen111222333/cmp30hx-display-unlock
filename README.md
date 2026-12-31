@@ -1,18 +1,18 @@
-# CMP 30HX - 显示输出解锁与 PCIe Gen3 一键安装（Windows）
+﻿# CMP 30HX - 显示输出解锁与 PCIe Gen3 一键安装（Windows）
 
 面向 NVIDIA CMP 30HX（TU116，PCI 设备 ID `10de:2189`，6 GiB）的纯软件显示输出解锁项目：点亮 DP / DVI 输出、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核，并提供从安装到还原的一键工具。不刷写 VBIOS、不写熔丝、不改 `nvlddmkm.sys`。
 
 - **一键安装器（Windows）** — `CMP30HX-Setup.exe`：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”可选项和“恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
 - **显示解锁** — 开机前由 EFI（`\EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子；Windows 通过注册表 `vbios` 覆盖补回被矿卡 VBIOS 删空的显示表，驱动点亮 30HX 的 DP 口。EFI 构建见 [`efi/README.md`](efi/README.md)，VBIOS 补丁见 [`vbios/README.md`](vbios/README.md)。
 - **PCIe Gen3** — 开机任务 `CMP30HX-Gen3Speed` 调用 `CMP30HX-Gen3Set.exe`，经 RM `BUS_SET_PCIE_SPEED(3)` 把链路从 Gen1/Gen2 切到 Gen3 x16。见 [`tools/gen3set/README.md`](tools/gen3set/README.md)。
-- **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可直接用。
+- **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可能可直接用（未逐一实测）。
 
 ## 可以解锁什么
 
 - **显示输出（DP / DVI）** — 矿卡原厂 VBIOS 删空了显示表，补回后 30HX 的 DP 口（J1）可直接输出；DVI（J5）表已一并补上，但未接显示器实测。
 - **PCIe Gen3 x16** — 修正了 EFI 交接后链路停在 Gen1/Gen2 的问题，开机自动训练到 8.0 GT/s。
 - **TPC/SM 开核（可选，默认关）** — 把 22 个 SM 解锁到 24 个；需用户勾选或显式传参才会开启。
-- **闪屏修复（只补显示表）** — VBIOS 补丁只改显示表，不改 DP `before_lt` 脚本、PROG 时钟项和 P-State 时钟；改掉时钟表会在 120 / 144 Hz 引发偶发闪屏。
+- **闪屏修复（只补显示表）** — VBIOS 补丁只改显示表，不改 DP `before_lt` 脚本、PROG 时钟项和 P-State 时钟；改掉时钟表**可能**在 120 / 144 Hz 引发偶发闪屏（单卡 A/B 观察，证据有限）。
 - 全程不写 SPI 闪存、不写 OTP 熔丝；卸载脚本移除 EFI、启动项、计划任务与注册表设置，重启即回到未解锁状态。
 
 ## 验证结果
@@ -27,14 +27,14 @@
 | VBIOS 覆盖 | 327,168 字节 Option ROM，写入注册表 `vbios` 键；不涉及 SPI |
 | PCIe 链路 | Gen3 x16（8.0 GT/s）；CUDA 锁页内存实测 H2D / D2H 约 12.1–12.7 GB/s |
 | 开核 | 开启时 `tpc_unlk=1 sms=24`，关闭时 `tpc_unlk=0 sms=22` |
-| 刷新率 | 2560×1440 8 bpc 下 60 / 75 / 100 / 144 Hz 稳定；165 / 180 Hz 超出 DP1.2 HBR2 带宽余量，会偶发黑一下 |
+| 刷新率 | 2560×1440 8 bpc 下 60 / 75 / 100 / 144 Hz 测试通过（单卡单显示器；144 Hz 已接近带宽上限，长时间可能偶发闪屏，120 Hz 最稳）；165 / 180 Hz 超出 DP1.2 HBR2 带宽余量，可能不稳定（偶发黑屏） |
 | 自检 | `verify_display.ps1` → `VERIFICATION: PASS` |
 
 `nvidia-smi` 里的 `PCIe Generation Current: 1` 在这张卡上是误导显示，跑在 Gen3 也显示 1；以 `verify_display.ps1` 的带宽结果为准。
 
 ## 快速开始（Windows）
 
-需要：Windows 10/11 64 位、已安装 **修改版（魔改）NVIDIA 驱动**（实测用 RainCandy 621.72，显示为 `NVIDIA CMP 30HX (RainCandy Technology)`、CPU-RM 模式；**官方原签驱动未跑通本显示解锁，换了会 Code 43**）、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
+需要：Windows 10/11 64 位、已安装 **修改版（魔改）NVIDIA 驱动**（实测用 RainCandy 621.72，显示为 `NVIDIA CMP 30HX (RainCandy Technology)`、CPU-RM 模式；**官方原签驱动未跑通本显示解锁，换了可能 Code 43 / 设备 Error**）、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
 
 1. 从 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载 `cmp30hx-display-unlock.zip`，与附件 `SHA256SUMS.txt` 核对后解压到本地文件夹（不要在压缩包里直接双击）。
 2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”），点左下角 **“开始安装”**。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
@@ -93,15 +93,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 | 40HX 的 NOFLR 交接 | 直接用在 30HX 上的问题 |
 |---|---|
 | Booter staging WPR 窗口 `IMAGE_BYTES = 0x1bfadc8`（窗口 `[FB-32MiB, FB-1MiB)`） | 压到 TU116 Windows 驱动的 ACR 落点，残留的 staging WPR 挡住 ACR → 同一次开机驱动初始化失败（Code 43） |
-| 40HX 原厂时钟表不可用，必须重建 PROG / P-State 时钟表，并重写 DP `before_lt` 脚本与模拟 PHY 参数 | 30HX 原厂时钟表本身可用；照搬这些补丁会让 120 / 144 Hz 偶发闪屏（证据有限，见下表注） |
+| 40HX 原厂时钟表不可用，必须重建 PROG / P-State 时钟表，并重写 DP `before_lt` 脚本与模拟 PHY 参数 | 30HX 原厂时钟表本身可用；照搬这些补丁**可能**让 120 / 144 Hz 偶发闪屏（单卡 A/B 观察，证据有限，见下表注） |
 
-> 注：上表第 2 条来自同一张 30HX 上的 A/B 观察——旧 build `585ecb87…` 同时改了 DP `before_lt` / PROG / P-State，在 2560×1440@120/144 出现周期性黑闪（无 TDR）；回退成只补显示表 `8e958d28…` 后 60/75/100/144 Hz 稳定。**没有逐项隔离具体表项（不知道是 PROG、P-State 还是 `before_lt` 引起），没有做寄存器 / 链路级实测，仅单卡单显示器，可能未经严格测试**；机理上这些表控制 `DISPCLK`/`HUBCLK` 与 SOR PLL，套用 TU106/40HX 参数在高像素时钟下可能临界失锁。详见 [`vbios/README.md`](vbios/README.md) 的 “Deliberately NOT patched” 与 [`docs/FINDINGS.md`](docs/FINDINGS.md) §5。
+> 注：上表第 2 条来自同一张 30HX 上的 A/B 观察——旧 build `585ecb87…` 同时改了 DP `before_lt` / PROG / P-State，在 2560×1440@120/144 出现周期性黑闪（无 TDR）；回退成只补显示表 `8e958d28…` 后未再出现黑闪（60/75/100/144 Hz 测试通过）。**没有逐项隔离具体表项（不知道是 PROG、P-State 还是 `before_lt` 引起），没有做寄存器 / 链路级实测，仅单卡单显示器，可能未经严格测试**；机理上这些表控制 `DISPCLK`/`HUBCLK` 与 SOR PLL，套用 TU106/40HX 参数在高像素时钟下可能临界失锁。详见 [`vbios/README.md`](vbios/README.md) 的 “Deliberately NOT patched” 与 [`docs/FINDINGS.md`](docs/FINDINGS.md) §5。
 
 完整原理、证据与和 40HX 方案的逐项差异见 [`docs/NOFLR.md`](docs/NOFLR.md)；实验记录见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
 ## 闪屏
 
-空闲或打开应用时黑一下、马上恢复（看视频、玩游戏时稳定不闪）：GPU 在省电频率与加速频率之间切换，显示链路短暂失锁。把显卡锁在最高性能即可：
+空闲或打开应用时黑一下、马上恢复（看视频、玩游戏时稳定不闪）：**可能**是 GPU 在省电频率与加速频率之间切换时显示链路短暂失锁（推测，未做寄存器 / 链路级测量）。把显卡锁在最高性能通常可以避免：
 
 - NVIDIA 控制面板 → 管理 3D 设置 → 全局设置 → 电源管理模式 → **首选最大性能**。
 
@@ -160,8 +160,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或在 BIOS 里把该启动项置顶
 - **ESP 没有 `BOOTX64.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`
 - **EFI 日志缺 `HANDOFF_READY`** → EFI 跑了但交接失败，附诊断报告
-- **检测到与实测环境不同的驱动（如 30HX 在系统里显示为 GTX 1660 SUPER）** → **本解锁需要修改版（魔改）驱动**：实测用的是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通（装后通常 Code 43）**，不要在解锁状态下换官方驱动。不同修改版驱动的显示 / 链路行为可能不同，DP 不亮或只有 Gen1 时建议先用与实测相同的驱动版本对照
-- **30HX 设备状态不是 OK（驱动没加载 / 常见 Code 43）** → nvidia-smi 无法通信、`NvAdminDevice` 不可用，Gen3/Gen2 都设不了，但这不影响 EFI 解锁；请先在设备管理器看错误代码，换回能用的驱动或重装与实测相同的 621.72 修改版驱动（显示名 `NVIDIA CMP 30HX (RainCandy Technology)`），重启后重跑本工具
+- **检测到与实测环境不同的驱动（如 30HX 在系统里显示为 GTX 1660 SUPER）** → **本解锁需要修改版（魔改）驱动**：实测用的是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通（装后可能 Code 43 / 设备 Error）**，不要在解锁状态下换官方驱动。不同修改版驱动的显示 / 链路行为可能不同，DP 不亮或只有 Gen1 时建议先用与实测相同的驱动版本对照
+- **30HX 设备状态不是 OK（驱动没加载 / 可能为 Code 43）** → nvidia-smi 无法通信、`NvAdminDevice` 不可用，Gen3/Gen2 都设不了，但这不影响 EFI 解锁；请先在设备管理器看错误代码，换回能用的驱动或重装与实测相同的 621.72 修改版驱动（显示名 `NVIDIA CMP 30HX (RainCandy Technology)`），重启后重跑本工具
 - **RM 报告插槽 / 芯片组 / 延长线只支持 PCIe Gen1 / Gen2** → 只到 Gen2 时工具会自动回退设成 Gen2 x16（约 6 GB/s，够用）；想要 Gen3 需把 30HX 插到主板直连的 PCIe x16 主插槽（不用延长线 / 转接卡），BIOS 里 PCIe 速率设为 Auto / Gen3；只到 Gen1 时只能换插槽 / 平台
 - **EFI 已运行但 `Display Attached=No` / `Display Active=Disabled`** → 确认显示器线插在 30HX 的 DP 口（机器上还有别的显卡时容易插错）
 
@@ -173,9 +173,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 
 - 仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ 驱动 `621.72` + 微星 H81 上完整实测；其它品牌、板型、驱动、VBIOS 需自行验证。
 - 其它 30HX VBIOS 按结构自动适配，没有逐一实测。若日志出现 `… needs a dedicated adapter`，说明这份 VBIOS 缺少预期结构，需要提供该卡 `.rom` 加适配。
-- 已验证环境使用的是 CPU-RM 模式（`EnableGpuFirmware=0`、`RmDisableGspLoad=1`）；注册表里不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（会导致蓝屏循环）。
+- 已验证环境使用的是 CPU-RM 模式（`EnableGpuFirmware=0`、`RmDisableGspLoad=1`）；注册表里不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（测试中曾导致蓝屏循环）。
 - 如果主板插槽或延长线本身只有 PCIe 2.0，Gen3 任务会记录 `limited to PCIe Gen2` 并退出，不会反复重试。
-- **需要修改版（魔改）驱动**：实测环境是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，非 NVIDIA 原签，CPU-RM）；官方原签 621.72 在解锁状态下设备报 Error（Code 43）、`nvidia-smi` 无法通信，本解锁未在官方驱动上跑通。
+- **需要修改版（魔改）驱动**：实测环境是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，非 NVIDIA 原签，CPU-RM）；官方原签 621.72 在解锁状态下设备报 Error（可能为 Code 43）、`nvidia-smi` 无法通信，本解锁未在官方驱动上跑通（目前仅一例反馈，原因未定位）。
 - 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其开机任务可能把链路重新锁回 Gen2（注册表 `RMPcieLinkSpeed=0x80000009`），建议先卸载或停用。
 - 高刷闪屏、DVI 口实测、其它 VBIOS 是当前主要未覆盖项。
 

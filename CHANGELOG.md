@@ -2,13 +2,16 @@
 
 ## v1.0.7 — 2026-12-31
 
-- `Check-And-Fix`（`scripts/check_and_fix.ps1`）增强：自动处理其它解锁工具残留——删除残留固件启动项（`CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI` 等，删除前先把固件启动项列表存到 `work\bcd-firmware-before-*.txt`），备份并移除残留 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等，到 `work\backup\esp-leftover-*`）；新增驱动 / 显示状态 / EFI 日志判读（改名或非官方驱动警告、`Display Attached/Active`、EFI 日志 `profile` / `HANDOFF_READY` / `FLR=off`）；RM 报告只支持 Gen1/Gen2 时给出换主插槽 / BIOS / 驱动提示。
+- `Check-And-Fix`（`scripts/check_and_fix.ps1`）增强：自动处理其它解锁工具残留——删除残留固件启动项（`CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI` 等，删除前先把固件启动项列表存到 `work\bcd-firmware-before-*.txt`），备份并移除残留 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等，到 `work\backup\esp-leftover-*`）；新增驱动 / 显示状态 / EFI 日志判读（改名或与实测环境不同的驱动警告、`Display Attached/Active`、EFI 日志 `profile` / `HANDOFF_READY` / `FLR=off`）；RM 报告只支持 Gen1/Gen2 时给出换主插槽 / BIOS / 驱动提示。
 - 修复诊断报告漏打印最新 EFI 日志内容的问题：报告现在包含最新 EFI 日志前 30 行 + 末尾 30 行 + `[检查]` 标记（`HANDOFF_READY`、`HANDOFF_OUT`、`FLR=off`、`CMPUNLOCKER-TPC`、`CMPUNLOCKER-DISPLAY`、`CMP30HX-GEN3`）。
 - `CMP30HX-Gen3Set.exe` 新增 `--fallback-gen2`（并修复 `--gen 2` 目标判断）：`--gen 3` 达不到 Gen3（RM 报只支持 Gen2，或等待超时仍没到 Gen3）时自动回退设置 **Gen2 x16（约 6 GB/s）**；`--gen 2` 可显式设 Gen2。开机任务 `CMP30HX-Gen3Speed` 改为 `--gen 3 --wait 120 --fallback-gen2`（旧任务参数会被自动更新；CMP30HX-Gen3Set.exe 过旧时 Check-And-Fix 会用仓库源码自动重新编译）；`Check-And-Fix` 立即尝试时也用 `--fallback-gen2`，Gen3 不可用会显示“已回退到 Gen2”，只到 Gen1 时给出插槽/BIOS/驱动提示。
 - 文档：README / `scripts/README.md` / `tools/gen3set/README.md` 同步上述能力与“需人工”清单。
 - 修正驱动相关措辞：实测环境的 621.72（32.0.16.2172）是**修改版驱动**（RainCandy，显示为 CMP 30HX，非 NVIDIA 原签，CPU-RM 模式），本工具并不要求“官方驱动”；Check-And-Fix / README 的提示改为“检测到与实测环境不同的驱动”（例如改名成 GTX 1660 SUPER 的 621.47 修改版），并说明不同修改版驱动的显示 / 链路行为可能不同，建议用与实测相同的驱动版本对照。
-- Check-And-Fix / 诊断报告新增驱动未加载检测：30HX 设备状态非 OK（常见 Code 43）或 nvidia-smi 无法通信时，明确提示“驱动未正常加载，nvidia-smi / NvAdminDevice 不可用，Gen3/Gen2 设不了，但 EFI 解锁可能已成功”，并建议换回能用的驱动或重装实测同款 621.72 修改版驱动；修复日志 3b 与报告第 9 节自动判读都会显示。
-- 文档明确写出：**本解锁需要修改版（魔改）驱动**（实测为 RainCandy 621.72，显示 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通**（解锁状态下设备 Error / Code 43、nvidia-smi 无法通信），README 快速开始、已知限制、需人工清单与 Check-And-Fix 提示均已注明。
+- Check-And-Fix / 诊断报告新增驱动未加载检测：30HX 设备状态非 OK（可能为 Code 43）或 nvidia-smi 无法通信时，明确提示“驱动未正常加载，nvidia-smi / NvAdminDevice 不可用，Gen3/Gen2 设不了，但 EFI 解锁可能已成功”，并建议换回能用的驱动或重装实测同款 621.72 修改版驱动；修复日志 3b 与报告第 9 节自动判读都会显示。
+- 文档明确写出：**本解锁需要修改版（魔改）驱动**（实测为 RainCandy 621.72，显示 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通**（解锁状态下可能 Code 43 / 设备 Error、nvidia-smi 无法通信），README 快速开始、已知限制、需人工清单与 Check-And-Fix 提示均已注明。
+- 措辞：资料 / 证据不足的结论统一改为“可能”（README、docs/NOFLR.md、vbios/README.md、efi/README.md、scripts/README.md、tools/oneclick/README.md、tools/gen3set/README.md 与 Check-And-Fix 提示）：官方原签驱动未跑通改为“可能 Code 43 / 设备 Error（目前仅一例反馈，原因未定位）”；165/180 Hz 改为“可能不稳定”；144 Hz 补充“单卡短测、长时间可能偶发闪屏、120 Hz 最稳”；改时钟表闪屏改为“可能”（单卡 A/B 观察）；闪屏原因改为“可能 / 推测，未做寄存器级测量”；其它 VBIOS 自动适配改为“可能可直接用（未逐一实测）”；40HX 方案相关结论标注“据 40HX 方案资料”；高危注册表键的蓝屏循环改为“测试中曾导致”。
+- `Check-And-Fix` 提示同步：“常见 Code 43 / Code 10” → “可能为 Code 43 / Code 10”；“官方原签驱动在解锁状态下会 Code 43” → “可能 Code 43（设备 Error）”；“官方原签驱动未跑通（会 Code 43）” → “（可能 Code 43 / 设备 Error）”。
+- 文档修正：`tools/gen3set/README.md` 开机任务参数补上 `--fallback-gen2`；`tools/oneclick/README.md` 要求同步为“需 30HX 修改版（魔改）驱动”。
 
 ## v1.0.6 — 2026-12-31
 

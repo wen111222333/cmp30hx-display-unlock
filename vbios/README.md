@@ -1,4 +1,4 @@
-# Software display VBIOS override (CMP 30HX, TU116)
+﻿# Software display VBIOS override (CMP 30HX, TU116)
 
 The stock CMP 30HX mining Option ROM has its display tables gutted (DCB /
 connector count 0, placeholder display tables), so Windows exposes no usable
@@ -8,8 +8,9 @@ display outputs. This script patches **your own** stock VBIOS dump into a
 
 The patcher is **structure-driven**: it parses the BIT token table and locates
 the tables by signatures/anchors, so a different 30HX VBIOS with the same
-TU116 table layout (e.g. `90.16.58.00.2E`) is adapted automatically; the
-90.16.58.00.21 reference dump is tested byte-for-byte.
+TU116 table layout (e.g. `90.16.58.00.2E`) is expected to be adapted
+automatically (not individually tested); the 90.16.58.00.21 reference dump is
+tested byte-for-byte.
 
 ## Usage
 
@@ -30,8 +31,8 @@ Reference SHA-256 values for VBIOS `90.16.58.00.21`:
 | stock Option ROM copy (327,168 B) | `107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46` |
 | **output override (327,168 B)** | `8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee` |
 
-The output hash is reported but not pinned: another 30HX VBIOS gets the same
-edits and its own output hash. If an anchor is missing the script stops with
+The output hash is reported but not pinned: another 30HX VBIOS is expected to
+get the same edits and its own output hash. If an anchor is missing the script stops with
 an explicit message instead of writing a broken image.
 
 ## What it patches (display tables only)
@@ -54,8 +55,11 @@ an explicit message instead of writing a broken image.
 - **DP before_lt SOR_PLL script, PROG clock entries and P-State[0/3/6]
   records are left at their stock values.** Earlier builds (output
   `585ecb87…`) also rewrote these display-clock entries; on the test 30HX
-  that made 2560x1440 at 120/144 Hz flicker (periodic black flashes, no TDR),
-  while reverting them gave a stable picture at 60/75/100/144 Hz (8 bpc).
+  that appeared to make 2560x1440 at 120/144 Hz flicker (periodic black
+  flashes, no TDR), while reverting them gave no flicker at 60/75/100/144 Hz
+  (8 bpc) in short testing. This is a single-card A/B observation: the
+  individual entries were not isolated and it may not have been rigorously
+  tested.
 - The clock-curve entries at `0x75B5` / `0x75D6` (HUBCLK / DISPCLK) stay stock
   too: changing them made `nvlddmkm 621.72` reject the adapter with Code 43.
 - The stock Option ROM's other (non-display) contents are unchanged.
@@ -64,9 +68,10 @@ an explicit message instead of writing a broken image.
 
 - Verified on hardware: ASUS CMP 30HX (RainCandy, `10de:2189`) with
   90.16.58.00.21, driver 621.72, DP output (J1) on a P2710R-PRO:
-  2560x1440 at 60/75/100/144 Hz stable with 8 bpc; 165/180 Hz flicker because
-  they consume ~92%/98% of the DP 1.2 HBR2 effective bandwidth (17.28 Gbps),
-  i.e. they are above the practical link margin of this monitor/cable.
+  2560x1440 at 60/75/100/144 Hz worked (short-term, single card/monitor; 144 Hz
+  is close to the limit and may flicker over long runs); 165/180 Hz flickered,
+  likely because they consume ~92%/98% of the DP 1.2 HBR2 effective bandwidth
+  (17.28 Gbps), i.e. above the practical link margin of this monitor/cable.
 - DVI/J5 TMDS tables are patched too but were not physically tested.
 - The override is installed as a `REG_BINARY` value named `vbios` under the
   GPU class key (`HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\<NNNN>`).
