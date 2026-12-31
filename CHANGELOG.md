@@ -1,5 +1,9 @@
 # 更新日志
 
+## v1.0.4 — 未发布（工作区）
+
+- 文档：`docs/NOFLR.md` 与 README 明确说明——30HX 的 NOFLR 交接起自 40HX（TU106）的 NOFLR / 显示解锁工作（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`，以及 `nv-uefi-unlocker` 跳过 FLR 的思路）；**因为 40HX 的 NOFLR 交接直接用在 30HX 上有两个具体问题**（① Booter staging 窗口 `IMAGE_BYTES = 0x1bfadc8` 压到 TU116 驱动 ACR 落点导致 Code 43；② 照搬 40HX 的 PROG / P-State 时钟表与 DP `before_lt` 脚本补丁导致 120/144 Hz 闪屏），**所以**本仓库做了针对 30HX 的适配（2 MiB Booter staging 窗口、最小 5 写 payload、只补显示表不碰时钟表）。
+
 ## v1.0.3 — 2026-12-31
 
 - 把“检查”和“修复”合并成单一工具 `Check-And-Fix.cmd` / `scripts/check_and_fix.ps1`：一次运行完成 检查 → 自动修复 → 生成完整只读诊断报告（`CMP30HX-诊断报告-*.txt`），修复日志在 `CMP30HX-检查与修复-*.txt`；移除单独的 `Collect-Report.cmd` / `scripts/collect_report.ps1`。

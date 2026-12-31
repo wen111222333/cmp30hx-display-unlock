@@ -10,6 +10,15 @@
 
 ## 本仓库的 NOFLR 做法（CMP 30HX / TU116）
 
+30HX 的 NOFLR 交接是从 **40HX（TU106）的 NOFLR / 显示解锁工作**起步的：不做交棒前 FLR、让易失的显示解锁状态直接带入 Windows，这个思路和基础 EFI 来自 `Cyridd/cmpunlocker` 的 40HX 方案（以及 `cat3399/cmp40hx-display-unlock` 的显示解锁研究）。
+
+但 **40HX 的 NOFLR 交接直接拿到 30HX（TU116）上用会出问题**：
+
+- 40HX 的 Booter staging WPR 窗口（`IMAGE_BYTES = 0x1bfadc8`，窗口 `[FB-32MiB, FB-1MiB)`）会压到 TU116 Windows 驱动的 ACR 落点 → 不做 FLR 就交棒时 Code 43；
+- 照搬 40HX 的显示时钟表 / DP 脚本补丁，会在 30HX 上引起 120 / 144 Hz 偶发闪屏（30HX 原厂时钟表本身可用，不需要像 40HX 那样重建）。
+
+所以本仓库在 30HX 上做了针对性的改动：把 `IMAGE_BYTES` 缩到 2 MiB 避开 TU116 的 ACR、只做最小 5 写易失显示解锁、VBIOS 覆盖只补显示表不碰时钟表。
+
 1. **EFI**：在 `Cyridd/cmpunlocker`（`dcdf63d`，原 40HX/TU106 EFI）上打补丁适配 TU116，并**关掉 post-fuse PCIe FLR**（`flr.rs` 仅保留日志/参考）。
 2. **解决 NOFLR Code 43**（[`FINDINGS.md`](FINDINGS.md) §2）：
    - 仅拆 WPR2、清 SEC2、关回门控，Windows 仍 Code 43；
@@ -23,7 +32,22 @@
 
 ## 原创部分：30HX 的 NOFLR 交接
 
-截至本仓库首次公开（2026-12-30），本仓库的原创贡献集中在 **CMP 30HX（TU116）上的 NOFLR 交接**：把“不做 FLR 的交接”落到 30HX 上，并解决它在 30HX 上带来的 Code 43 与显示保持问题。这里的原创指的是 **30HX 这一具体实现**，不是“跳过 FLR”这个通用概念本身（该思路在 `nv-uefi-unlocker` 等上游已有），也不是底层 EFI 或通用工程手段。已核对上游 `Cyridd/cmpunlocker`（`dcdf63d` 与 main）和 `physicsdolphin/nv-uefi-unlocker`（`v2.3.0-rc5`）均不含以下内容，公开渠道也没有 TU116 / CMP 30HX 的 NOFLR 显示解锁实现可用：
+截至本仓库首次公开（2026-12-30），本仓库的原创贡献集中在 **CMP 30HX（TU116）上的 NOFLR 交接**。
+
+它的**开头 / 起点是 40HX（TU106）的 NOFLR 交接**（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`，以及 `nv-uefi-unlocker` 跳过 FLR 的通用思路）。
+
+**问题在于：40HX 的 NOFLR 交接直接用在 30HX 上有两个具体问题：**
+
+1. **不做 FLR 交棒会 Code 43**：40HX/TU106 EFI 的 Booter staging WPR 窗口用 `IMAGE_BYTES = 0x1bfadc8`，窗口为 `[FB-32MiB, FB-1MiB)`；在 30HX/TU116 上这段正好压到 Windows 驱动放置 ACR 代码的落点，残留的 staging WPR 及其保护状态挡住 ACR，同一次开机的 Windows 驱动初始化失败（Code 43）。
+2. **照搬 40HX 的 VBIOS 补丁会 120 / 144 Hz 闪屏**：40HX 的原厂 VBIOS 把 `HUBCLK` / `DISPCLK` 时钟曲线锁死（会 Code 43 / Xid 62），所以 40HX 方案必须重建 PROG / P-State 时钟表并重写 DP `before_lt` 脚本与模拟 PHY 参数；而 30HX 的原厂时钟表本身可用，在 30HX 上改这些时钟表 / DP 脚本反而会让 120 / 144 Hz 偶发闪屏。
+
+**所以**本仓库做了针对 30HX 的适配，而不是照搬 40HX：
+
+- 把 Booter staging 窗口的 `IMAGE_BYTES` 从 `0x1bfadc8` 缩到 **2 MiB（`0x200000`）**，窗口变为 `[FB-6MiB, FB-1MiB)`，避开 TU116 驱动的 ACR 落点，不做 FLR 也能同一次开机完成初始化；
+- 显示解锁只做**最小 5 次特权写**的易失 payload，并在交棒前关回门控；
+- VBIOS 覆盖**只补显示表、不碰时钟表**（BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`），保留 30HX 原厂时钟表。
+
+这里的原创指的是 **30HX 这一具体实现**，不是“跳过 FLR”这个通用概念本身，也不是 40HX 的原始工作、底层 EFI 或通用工程手段。已核对上游 `Cyridd/cmpunlocker`（`dcdf63d` 与 main）和 `physicsdolphin/nv-uefi-unlocker`（`v2.3.0-rc5`）均不含以下内容，公开渠道也没有 TU116 / CMP 30HX 的 NOFLR 显示解锁实现可用：
 
 1. **30HX 上 NOFLR 交接的关键定位**：把 EFI Booter staging WPR 窗口（`metadata::IMAGE_BYTES`）从 `0x1bfadc8` 缩到 2 MiB（`0x200000`），使其避开 TU116 Windows 驱动的 ACR 落点，从而不做 FLR 也能让驱动在同一次开机完成初始化（`docs/FINDINGS.md` §2，含“0 熔丝覆写、0 门控打开”的最小交接对照）。
 2. **最小易失显示解锁 payload**：显示阶段只需 5 次特权写（`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`），交棒前关回门控，让解锁状态在无 FLR 的情况下带入 Windows。
