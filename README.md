@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 
 ## NOFLR 交接
 
-本仓库原创的 NOFLR 交接思路：EFI 不做交棒前的 PCIe FLR：FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。NOFLR 的关键是把 Booter staging WPR 窗口从 `0x1bfadc8` 缩到 2 MiB（`IMAGE_BYTES = 0x200000`），避开 TU116 Windows 驱动的 ACR 落点，同一次开机即可完成驱动初始化；显示侧只做 5 次特权写的最小解锁，再靠只补显示表的 `vbios` 覆盖和官方 RM 键点亮 DP。与 40HX（TU106）显示解锁方案的差异见 [`docs/NOFLR.md`](docs/NOFLR.md)。
+本仓库原创的 **30HX NOFLR 交接**思路：EFI 不做交棒前的 PCIe FLR：FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。NOFLR 的关键是把 Booter staging WPR 窗口从 `0x1bfadc8` 缩到 2 MiB（`IMAGE_BYTES = 0x200000`），避开 TU116 Windows 驱动的 ACR 落点，同一次开机即可完成驱动初始化；显示侧只做 5 次特权写的最小解锁，再靠只补显示表的 `vbios` 覆盖和官方 RM 键点亮 DP。与 40HX（TU106）显示解锁方案的差异见 [`docs/NOFLR.md`](docs/NOFLR.md)。
 
 ## 闪屏
 
@@ -131,7 +131,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 
 ## 来源与致谢
 
-本仓库内容（核心为原创的 NOFLR 交接思路与 30HX 显示解锁适配，另含 VBIOS 补丁生成器、一键安装 / 还原工具等工程实现）采用 GPL-2.0。UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker（MIT）、physicsdolphin/nv-uefi-unlocker（GPL-2.0）、cat3399/cmp40hx-display-unlock 等；注册表 `vbios` 覆盖与 RM 键（`RMDisableOptimalPowerForPadlinkPll`、`RMI2cValidatedPortMask` 等）沿用上述项目的做法。第三方组件与许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`licenses/`](licenses/)。本仓库采用 GPL-2.0，转载或二次打包时请遵循许可证并保留出处；方便的话也欢迎附上本仓库链接。
+本仓库内容（核心为原创的 30HX NOFLR 交接思路与显示解锁适配，另含 VBIOS 补丁生成器、一键安装 / 还原工具等工程实现）采用 GPL-2.0。UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker（MIT）、physicsdolphin/nv-uefi-unlocker（GPL-2.0）、cat3399/cmp40hx-display-unlock 等；注册表 `vbios` 覆盖与 RM 键（`RMDisableOptimalPowerForPadlinkPll`、`RMI2cValidatedPortMask` 等）沿用上述项目的做法。第三方组件与许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`licenses/`](licenses/)。本仓库采用 GPL-2.0，转载或二次打包时请遵循许可证并保留出处；方便的话也欢迎附上本仓库链接。
 
 ## 免责声明
 
