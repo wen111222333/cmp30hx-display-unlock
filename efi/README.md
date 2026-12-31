@@ -54,8 +54,10 @@ path:
 - **optional TPC/SM core unlock (开核)**: policy file `\EFI\40HX\TPC.CFG`
   (`CMP30HX_TPC_UNLOCK_V1=1\n` = unlock non-defective, non-CP-disabled TPCs,
   24 SM on the 30HX; `=0\n` = skip the unlock and keep the stock fuse
-  configuration; missing file = enabled, i.e. the previous default). Load
-  options `--tpc-unlock` / `--no-tpc-unlock` override the file. The EFI logs
+  configuration; missing file = enabled, i.e. the EFI's own fallback). Load
+  options `--tpc-unlock` / `--no-tpc-unlock` override the file. The installer
+  always writes this file explicitly and its default is **OFF** (`=0`); pass
+  `-TpcUnlock` / `--tpc` (or tick the GUI box) to opt in. The EFI logs
   `CMPUNLOCKER-TPC: POLICY file=... requested=...` and the usual
   `FUSE_SHADOWS ... tpc_unlk=N sms=M` line. Everything else (display unlock,
   video engines, Gen3 handling) is unchanged.

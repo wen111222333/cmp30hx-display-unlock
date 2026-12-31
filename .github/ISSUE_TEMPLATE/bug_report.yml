@@ -36,8 +36,8 @@ body:
     attributes:
       label: 是否勾选了“开核”
       options:
-        - 开了（默认）
-        - 没开
+        - 没开（默认）
+        - 开了（勾选了开核）
         - 不确定
   - type: textarea
     id: what

@@ -27,7 +27,7 @@
 |---|---|
 | 🖥️ **显示输出** | 接显卡 **DP 口** 就能亮，2560×1440 日常 120 Hz 最稳（144 Hz 可试） |
 | ⚡ **PCIe 3.0** | 开机自动切到 **Gen3 x16**，带宽约 12 GB/s |
-| 🧩 **开核（可选）** | 22 → **24 SM**，默认开，安装前会弹提醒确认 |
+| 🧩 **开核（可选）** | 22 → **24 SM**，默认**关**；自己勾选并确认后才会开 |
 | 🛡️ **不伤卡** | 不刷闪存、不写熔丝，点“恢复原状”即可回原样 |
 
 ---
@@ -38,7 +38,7 @@
 > 不用装 Git / Python / Rust / GPU-Z，也不用自己准备 VBIOS 文件。
 
 1. **解压** 压缩包到一个文件夹（不要在压缩包里直接双击）。
-2. 双击 **`CMP30HX-Setup.exe`** → 权限框点“是” → 按需确认“开核提醒” → 等绿色 **“安装完成”**（首次约 1~3 分钟）。
+2. 双击 **`CMP30HX-Setup.exe`** → 权限框点“是” →（如勾选了开核会弹“开核提醒”）→ 等绿色 **“安装完成”**（首次约 1~3 分钟）。
 3. 点 **“立即重启”**。重启后显示器就会亮，PCIe 自动 3.0。
 
 没有 VBIOS 文件也没关系：安装器会直接从显卡读取。
@@ -47,7 +47,7 @@
 
 | 选项 | 说明 |
 |---|---|
-| **开核：同时解锁 TPC/SM**（右上角，默认勾选） | 勾选后安装前弹 **“开核提醒”**；点“否”本次按原厂 22 SM 安装。开核可能功耗/温度升高、跑分变低或个别卡不稳定，随时可取消勾选重装 |
+| **开核：同时解锁 TPC/SM**（右上角，默认不勾选） | 默认按原厂 **22 SM** 安装。想要 22 → 24 SM 才勾选；勾选后安装前会弹 **“开核提醒”** 确认，点“否”本次仍按 22 SM 安装。开核可能功耗/温度升高、跑分变低或个别卡不稳定，取消勾选重装即可关掉 |
 | **恢复原状（卸载）**（右下角） | 一键移除 EFI、启动项、计划任务和注册表设置，VBIOS 备份保留，可随时再装 |
 | **打开日志文件** | 出问题时点它，把日志发给作者看 |
 
@@ -97,7 +97,7 @@ GPU 省电频率和加速频率切换时显示链路短暂失锁。把显卡锁�
 <details>
 <summary><b>开核后跑分反而低了？</b></summary>
 
-多出的 2 个 SM 在同一功耗墙下抢电降频。可取消勾选“开核”重装一次，或用 Afterburner 把 Power Limit 拉到 145 W。
+多出的 2 个 SM 在同一功耗墙下抢电降频。默认就是不开核（原厂 22 SM）；如果勾选过，取消勾选重装一次即可，或用 Afterburner 把 Power Limit 拉到 145 W。
 </details>
 
 <details>
@@ -155,8 +155,8 @@ GPU 省电频率和加速频率切换时显示链路短暂失锁。把显卡锁�
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom>
 # 自动从显卡抓取 VBIOS
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -AutoDump
-# 不开核
-powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -NoTpcUnlock
+# 开核（可选；不传就是默认的 22 SM）
+powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -TpcUnlock
 # 恢复原状
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 ```

@@ -62,7 +62,7 @@ class MainForm : Form
     bool restoring;
     bool autoRestore;
     bool skipConfirm;
-    bool startNoTpc;
+    bool startTpc;
     bool autoResumed;
     int exitCode = -1;
     StreamWriter logWriter;
@@ -75,14 +75,16 @@ class MainForm : Form
         //   --resume            passed by the one-shot AtLogon task after the VBIOS auto-dump boot
         //   --uninstall         start directly in "restore original state" mode
         //   --yes               skip the restore confirmation dialog
-        //   --no-tpc            uncheck the optional TPC/SM core unlock (开核)
+        //   --tpc               opt in to the optional TPC/SM core unlock (开核; default OFF)
+        //   --no-tpc            keep the TPC/SM core unlock OFF (default; kept for compatibility)
         if (args != null)
         {
             foreach (string a in args)
             {
                 if (a == "--uninstall" || a == "--restore") autoRestore = true;
                 else if (a == "--yes") skipConfirm = true;
-                else if (a == "--no-tpc") startNoTpc = true;
+                else if (a == "--no-tpc") startTpc = false;
+                else if (a == "--tpc") startTpc = true;
                 else if (a == "--resume") autoResumed = true;
                 else if (File.Exists(a)) vbios = a;
             }
@@ -103,8 +105,9 @@ class MainForm : Form
         title.Location = new Point(18, 14);
         Controls.Add(title);
 
-        // Optional TPC/SM core unlock (开核). Default ON (= previous behaviour);
-        // writes EFI\40HX\TPC.CFG = 0 when unchecked.
+        // Optional TPC/SM core unlock (开核). Default OFF (stock 22 SM); the user
+        // must tick the box (or pass --tpc) to unlock 24 SM. Unchecked writes
+        // EFI\40HX\TPC.CFG = 0.
         chkTpc = new CheckBox();
         chkTpc.Text = "开核：同时解锁 TPC/SM";
         chkTpc.AutoSize = false;
@@ -112,7 +115,7 @@ class MainForm : Form
         chkTpc.Location = new Point(560, 16);
         chkTpc.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         chkTpc.Font = new Font("Microsoft YaHei UI", 9f);
-        chkTpc.Checked = !startNoTpc;
+        chkTpc.Checked = startTpc;
         Controls.Add(chkTpc);
 
         Label sub = new Label();
@@ -311,18 +314,18 @@ class MainForm : Form
         {
             AppendLog("VBIOS: " + vbios);
         }
-        AppendLog("开核 (TPC/SM): " + (chkTpc.Checked ? "ON（解锁非缺陷 TPC，默认）" : "OFF（保持原厂熔丝配置）"));
+        AppendLog("开核 (TPC/SM): " + (chkTpc.Checked ? "ON（解锁非缺陷 TPC）" : "OFF（默认，保持原厂熔丝配置）"));
         AppendLog("日志 : " + logFile);
         AppendLog("");
 
-        string tpcArg = chkTpc.Checked ? "" : " -NoTpcUnlock";
+        string tpcArg = chkTpc.Checked ? " -TpcUnlock" : " -NoTpcUnlock";
         string extraArgs;
         if (autoDump)
         {
             // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
             // registers a one-shot AtLogon task that relaunches this exe with --resume.
             // Carry the 开核 choice over to the resumed run with --no-tpc.
-            string resumeArgs = "--resume" + (chkTpc.Checked ? "" : " --no-tpc");
+            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc");
             extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") +
                         "' -ResumeArgs '" + resumeArgs + "'" + tpcArg;
         }

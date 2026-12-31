@@ -8,9 +8,9 @@ fuses, `bootmgfw.efi`, the BCD, or `\EFI\Boot\bootx64.efi`.
 | file | purpose |
 |---|---|
 | `../CMP30HX-Setup.exe` | **double-click GUI installer (recommended)**: auto-elevates, finds a VBIOS dump or captures one automatically, optional 开核 (TPC/SM) checkbox with confirmation, streams the build+install log, offers 立即重启 / 稍后重启, and has a 恢复原状（卸载） button; source `../tools/oneclick/CMP30HXSetup.cs` |
-| `../OneClick-Install.cmd` | console double-click entry: runs `oneclick_install.ps1` (auto VBIOS capture, `-NoTpcUnlock` supported) |
-| `oneclick_install.ps1` | self-elevating console wrapper: runs `build_and_install.ps1` (with `-StockVbios` or `-AutoDump`), tees log to `C:\ProgramData\cmp-display\work\oneclick-*.log`, asks `Reboot now? [Y/n]`; `-NoRebootPrompt`, `-NoTpcUnlock` |
-| `build_and_install.ps1` | one-click build + install: stock VBIOS or `-AutoDump` (VbiosGrab in Windows, fallback UEFI dumper + one-shot `CMP30HX-DumpResume` resume) -> structure-driven override ROM + FWSEC -> EFI build -> `install_display.ps1`; options `-StockVbios`, `-AutoDump`, `-NoTpcUnlock`, `-SkipInstall`, `-SkipVerify`, `-WorkDir`, `-ForceRebuild` |
+| `../OneClick-Install.cmd` | console double-click entry: runs `oneclick_install.ps1` (auto VBIOS capture; 开核 off by default, `-TpcUnlock` opts in) |
+| `oneclick_install.ps1` | self-elevating console wrapper: runs `build_and_install.ps1` (with `-StockVbios` or `-AutoDump`), tees log to `C:\ProgramData\cmp-display\work\oneclick-*.log`, asks `Reboot now? [Y/n]`; `-NoRebootPrompt`, `-TpcUnlock`, `-NoTpcUnlock` (compat, default anyway) |
+| `build_and_install.ps1` | one-click build + install: stock VBIOS or `-AutoDump` (VbiosGrab in Windows, fallback UEFI dumper + one-shot `CMP30HX-DumpResume` resume) -> structure-driven override ROM + FWSEC -> EFI build -> `install_display.ps1`; options `-StockVbios`, `-AutoDump`, `-TpcUnlock` (opt-in 24 SM; default 22 SM), `-SkipInstall`, `-SkipVerify`, `-WorkDir`, `-ForceRebuild` |
 | `install_display.ps1` | one-shot installer: EFI copy to ESP, `\EFI\40HX\TPC.CFG` policy, VBIOS override, registry profile, SYSTEM startup task (`CMP30HX-DisplayBootNext`), Gen3 task (`CMP30HX-Gen3Speed`), arms BootNext; releases the ESP drive letter again if it mounted one |
 | `uninstall_display.ps1` | rollback: removes tasks (DisplayBootNext / Gen3Speed / DumpResume / MaxPerf), releases the clock lock (`nvidia-smi -rgc`), removes registry values (restores backup), removes ESP EFI + dumper files + `TPC.CFG`, clears BootNext; releases the ESP drive letter it mounted |
 | `display_autostart.ps1` | SYSTEM AtStartup task: reads the newest ESP EFI log, prunes old EFI logs (keeps 20), calls `display_bootnext_arm.py`; mounts the ESP only if needed and releases that drive letter afterwards |
@@ -37,7 +37,7 @@ Console equivalent:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\oneclick_install.ps1                 # auto VBIOS
-powershell -ExecutionPolicy Bypass -File .\oneclick_install.ps1 -NoTpcUnlock    # keep stock 22 SM
+powershell -ExecutionPolicy Bypass -File .\oneclick_install.ps1 -TpcUnlock      # optional 24 SM (default: stock 22 SM)
 ```
 
 ### Manual build + install

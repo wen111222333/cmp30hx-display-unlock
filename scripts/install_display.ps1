@@ -25,6 +25,7 @@ param(
     [string]$EspDrive = 'Q:',
     [string]$InstallDir = 'C:\ProgramData\cmp-display',
     [switch]$SkipVerify,
+    [switch]$TpcUnlock,
     [switch]$NoTpcUnlock
 )
 $ErrorActionPreference = 'Stop'
@@ -86,16 +87,18 @@ if ($gotEfi -ne $EfiSha) {
 
 # 1b. TPC/SM core-unlock option (开核): EFI policy file \EFI\40HX\TPC.CFG.
 #     "=1" unlocks non-defective TPCs (24 SM on this card), "=0" keeps the stock
-#     fuse configuration (no TPC disable bits cleared).  Default (no switch) = ON.
+#     fuse configuration (no TPC disable bits cleared).
+#     Default (no switch) = OFF (stock 22 SM).  -TpcUnlock opts in; -NoTpcUnlock
+#     is still accepted for compatibility and wins if both are given.
 $policyDir = "$EspDrive\EFI\40HX"
 New-Item -ItemType Directory -Force -Path $policyDir | Out-Null
 $tpcCfg = Join-Path $policyDir 'TPC.CFG'
-if ($NoTpcUnlock) {
-    [IO.File]::WriteAllText($tpcCfg, "CMP30HX_TPC_UNLOCK_V1=0`n", [Text.Encoding]::ASCII)
-    Write-Host '[+] TPC/SM core unlock (开核): OFF  (EFI\40HX\TPC.CFG=0)'
-} else {
+if ($TpcUnlock -and -not $NoTpcUnlock) {
     [IO.File]::WriteAllText($tpcCfg, "CMP30HX_TPC_UNLOCK_V1=1`n", [Text.Encoding]::ASCII)
-    Write-Host '[+] TPC/SM core unlock (开核): ON   (EFI\40HX\TPC.CFG=1)'
+    Write-Host '[+] TPC/SM core unlock (开核): ON   (EFI\40HX\TPC.CFG=1, opted in)'
+} else {
+    [IO.File]::WriteAllText($tpcCfg, "CMP30HX_TPC_UNLOCK_V1=0`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] TPC/SM core unlock (开核): OFF  (EFI\40HX\TPC.CFG=0, default stock 22 SM)'
 }
 
 # 2. Build the software VBIOS override.

@@ -59,10 +59,14 @@ scheduled task after the dump boot, so the GUI installer continues by itself.
 .PARAMETER ResumeArgs
 Arguments passed to -ResumeExe by the AtLogon resume task (default "--resume").
 
+.PARAMETER TpcUnlock
+Opt IN to the TPC/SM core unlock (开核): writes EFI\40HX\TPC.CFG=1 so the EFI
+unlocks non-defective TPCs (24 SM on this card).  Default (switch absent) is
+OFF: the card keeps the stock 22 SM (TPC.CFG=0).
+
 .PARAMETER NoTpcUnlock
-Do NOT unlock TPC/SM cores (开核): writes EFI\40HX\TPC.CFG=0 so the EFI keeps
-the stock fuse configuration.  Default (switch absent) unlocks non-defective
-TPCs (24 SM on this card), which has been the default behaviour so far.
+Keep the stock TPC/SM fuse configuration (TPC.CFG=0).  This is already the
+default; the switch is kept for compatibility with older callers.
 
 .PARAMETER BooterBtl1
 Optional: a booter_load_tu11x.bin already downloaded (skips the nv-uefi-unlocker
@@ -95,6 +99,7 @@ param(
     [switch]$AutoDump,
     [string]$ResumeExe = '',
     [string]$ResumeArgs = '--resume',
+    [switch]$TpcUnlock,
     [switch]$NoTpcUnlock,
     [switch]$SkipInstall,
     [switch]$SkipVerify,
@@ -664,7 +669,7 @@ Step '6/6 install (install_display.ps1)'
 $instArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $here 'install_display.ps1'),
               '-EfiPath', $efiOut, '-StockVbios', $StockVbios)
 if ($SkipVerify) { $instArgs += '-SkipVerify' }
-if ($NoTpcUnlock) { $instArgs += '-NoTpcUnlock' }
+if ($TpcUnlock -and -not $NoTpcUnlock) { $instArgs += '-TpcUnlock' }
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & powershell.exe @instArgs | ForEach-Object { Write-Host ("    " + $_) }
 $code = $LASTEXITCODE

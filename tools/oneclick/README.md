@@ -13,9 +13,11 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
    skipped). **No file needed**: if nothing suitable is found it captures the
    VBIOS from the card (`-AutoDump`: `VbiosGrab` in Windows, fallback one reboot
    with `VBIOSDUMP.EFI` and automatic `--resume`).
-3. If **开核：同时解锁 TPC/SM** (default checked) is on, shows the **开核提醒**
-   confirmation first; answering No installs with the stock 22 SM
-   (`-NoTpcUnlock`). It is skipped for `--no-tpc`, `--yes` and `--resume`.
+3. **开核：同时解锁 TPC/SM** is optional and **off by default** (stock 22 SM).
+   If the user ticks it, the **开核提醒** confirmation is shown first; answering
+   No installs with the stock 22 SM. The reminder is skipped for `--yes` and
+   `--resume` (the choice made before the auto-dump reboot is carried over via
+   `--tpc` / `--no-tpc`).
 4. Runs `scripts\build_and_install.ps1` with the output streamed into the window
    (and to `C:\ProgramData\cmp-display\work\setup-gui-<timestamp>.log`).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
@@ -29,7 +31,8 @@ current log.
 
 ```text
 CMP30HX-Setup.exe [<vbios.rom>]     drag a rom / pass the path to skip auto-find
-CMP30HX-Setup.exe --no-tpc          uncheck and skip the TPC/SM core unlock
+CMP30HX-Setup.exe --tpc             tick the TPC/SM core unlock (still asks first)
+CMP30HX-Setup.exe --no-tpc          keep the TPC/SM core unlock off (default)
 CMP30HX-Setup.exe --uninstall       start in restore mode (uninstall_display.ps1)
 CMP30HX-Setup.exe --uninstall --yes no confirmation dialog
 CMP30HX-Setup.exe --resume          used by the one-shot CMP30HX-DumpResume task

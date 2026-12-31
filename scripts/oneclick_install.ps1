@@ -27,13 +27,18 @@ Path to the stock VBIOS dump.  If omitted, a file dialog is shown.
 .PARAMETER NoRebootPrompt
 Do not ask about rebooting (for scripted runs / tests).
 
+.PARAMETER TpcUnlock
+Opt IN to the TPC/SM core unlock (开核): unlocks non-defective TPCs
+(24 SM on this card).  Default (switch absent) is OFF: stock 22 SM.
+
 .PARAMETER NoTpcUnlock
-Skip the TPC/SM core unlock (开核): the EFI keeps the stock fuse configuration.
-Default (switch absent) unlocks non-defective TPCs (24 SM on this card).
+Keep the stock TPC/SM fuse configuration (this is already the default; the
+switch is kept for compatibility with older callers).
 #>
 param(
     [string]$StockVbios = '',
     [switch]$NoRebootPrompt,
+    [switch]$TpcUnlock,
     [switch]$NoTpcUnlock
 )
 $ErrorActionPreference = 'Stop'
@@ -47,6 +52,7 @@ if (-not $isAdmin) {
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (& $q $PSCommandPath))
     if ($StockVbios) { $argList += '-StockVbios'; $argList += (& $q $StockVbios) }
     if ($NoRebootPrompt) { $argList += '-NoRebootPrompt' }
+    if ($TpcUnlock) { $argList += '-TpcUnlock' }
     if ($NoTpcUnlock) { $argList += '-NoTpcUnlock' }
     try {
         $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList -PassThru -Wait
@@ -133,7 +139,7 @@ $t0 = Get-Date
 try {
     $builderArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder)
     if ($autoDump) { $builderArgs += '-AutoDump' } else { $builderArgs += @('-StockVbios', $StockVbios) }
-    if ($NoTpcUnlock) { $builderArgs += '-NoTpcUnlock' }
+    if ($TpcUnlock -and -not $NoTpcUnlock) { $builderArgs += '-TpcUnlock' }
     & powershell.exe @builderArgs 2>&1 |
         ForEach-Object { Write-Host $_ } |
         Tee-Object -FilePath $logFile
