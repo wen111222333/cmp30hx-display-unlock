@@ -16,9 +16,9 @@ Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights
 | ReBAR 8 GiB (opt-in, default OFF, experimental) | needs BIOS Above 4G Decoding + free 8 GiB MMIO window, otherwise EFI skips it; not verified to activate on the test board |
 | Video engines | EFI fuse stage clears NVDEC / NVENC / VIDEO disable shadows (userspace DLL check only, no hardware codec test) |
 | Secure Boot self-sign (opt-in, advanced) | signs the ESP EFI and exports `CMP30HX-SB.cer`; you must append it to BIOS Authorized Signatures (db) yourself |
-| Installer (GUI v1.2.0 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options, About / Check updates, tooltips, remembers choices, auto-opens the log on failure, clean old versions / other tool leftovers, CLI modes |
+| Installer (GUI v1.1.0 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options, About / Check updates, tooltips, remembers choices, auto-opens the log on failure, CLI modes |
 | Check-And-Fix | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
-| Collect reports / emergency restore / clean old | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE); 清理旧版 (GUI button / `Clean-Old.cmd` / `--clean-old`) uninstalls the old install and backs up + removes leftovers of other 30HX tools |
+| Collect reports / emergency restore | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE) |
 | Stress / power / link | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
 
 ## Main work and innovations
@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 - End-to-end display unlock is fully tested only on ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33; **the Colorful 30HX (`90.16.58.00.27`) VBIOS patch was verified against the stock ROM dumped from a Colorful card** (same layout, 77 edits, 0 warnings, output hash equals the override built on that machine), but no monitor/EDID was attached there, so DP output on Colorful and other brands / boards / drivers still need their own verification.
 - The Retrain bit poll in the EFI Gen3 stage logged `retrain=false` on the test box: **actual link training is still done by the Windows task** (~7-9 s); boards where RM reports Gen1/Gen2 only (X99 report) are not verified yet; ReBAR 8 GiB activation, Secure Boot **on** + self-signed EFI, hardware codec tests and DVI are not tested.
-- Do not mix with other 30HX unlock tools (rommel v1.1, Asus v2.3, `CMP30HXmodtoGEN2`, etc.); if an old version or another tool was installed, click **清理旧版** in the GUI (or run `Clean-Old.cmd`) to remove its leftovers before a fresh install; claims with limited evidence are marked as "may / possibly".
+- Do not mix with other 30HX unlock tools (rommel v1.1, Asus v2.3, `CMP30HXmodtoGEN2`, etc.); claims with limited evidence are marked as "may / possibly".
 
 Full usage, GUI options, command table, Check-And-Fix, limitations and troubleshooting: [`docs/USAGE.en.md`](docs/USAGE.en.md) (detailed Chinese version: [`docs/USAGE.md`](docs/USAGE.md))
 

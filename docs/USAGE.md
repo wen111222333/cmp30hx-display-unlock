@@ -19,30 +19,14 @@
 - 如果安装日志出现 `needs a dedicated adapter` / `unsupported VBIOS layout`：运行 `python vbios\build_30hx_display_vbios.py <原厂.rom> --diagnose`（只读），把输出（最好连同该卡 `.rom`）发给作者即可补适配。
 - 其他品牌、不同 VBIOS 版本同理：结构相同则预期自动适配，差异较大时需要样本做适配。
 
-## 1c. 清理旧版 / 其它工具残留（重装或换版本前推荐）
-
-GUI 工具按钮行的 **清理旧版**、根目录 `Clean-Old.cmd`、`CMP30HX-Setup.exe --clean-old` 或 `scripts\clean_old_tools.ps1`（自动提权）会做一次“先备份、再移除”的彻底清理：
-
-1. 运行 `uninstall_display.ps1` 卸载本工具当前 / 旧版安装（任务、ESP EFI、策略文件、注册表 profile，并恢复快速启动 / ASPM / 功率设置）
-2. 备份并移除其它 30HX 解锁工具的计划任务（rommel / `CMP30HXUnlocker`、`CMP30HXmodtoGEN2` Gen2 AIO、Asus UnlockTool、AutoHeal、Guard 等，按任务名特征匹配）
-3. 备份固件启动项列表到 `work\backup\old-tools-*\bcd-firmware-before.txt`，再删除残留解锁项（`CMP30HX NOFLR Display`、`CMP30HX Unlock`、`VBIOS-dump` 以及路径在 `\EFI\CMP30HX*` / `\EFI\30HX\` / `\EFI\40HXUNLOCK*` 等下的项；保留 Windows Boot Manager）
-4. 备份并移除 ESP 上的旧目录：`\EFI\30HX`、`\EFI\40HX`、`\EFI\CMP30HX*`、`\EFI\CMPUNLOCKER`、`\EFI\30HXG3TEST`、`\EFI\40HXUNLOCK*` 等
-5. 备份并移走其它工具在 `C:\ProgramData` 下的目录（如 `CMP30HXUnlocker`）
-6. 若残留旧 Gen2 锁速 `RMPcieLinkSpeed=0x80000009`，改回 `5`
-
-- 所有被移除内容先复制到 `C:\ProgramData\cmp-display\work\backup\old-tools-<时间戳>\`（任务 XML、固件启动项列表、ESP 目录、ProgramData 目录），可手工恢复
-- **保留**：`C:\ProgramData\cmp-display\vbios.rom`（原厂 VBIOS 备份）、`CMP30HX-SB.cer` / 自签证书、工具与构建缓存（重装不需要重新抓 VBIOS）
-- 与“恢复原状（卸载）”的区别：`恢复原状` / `救急恢复` 只处理本工具自己的安装；**清理旧版** 还会处理其它 30HX 解锁工具的残留（旧版单阶段 EFI、rommel、Gen2 AIO 等），适合装过其它工具、从旧版升级或重装前使用
-- 清理后需要重新安装（`CMP30HX-Setup.exe` → 开始安装）并重启
-
-## 2. 安装与恢复（GUI「30HX 解锁工具」v1.2.0）
+## 2. 安装与恢复（GUI「30HX 解锁工具」v1.1.0）
 
 `CMP30HX-Setup.exe`（仓库根目录，显示名 **30HX 解锁工具**）：
 
 - **标题栏**：关于 / 检查更新（查询 GitHub 最新 Release 并对比 `v1.0.8`）。
 - **状态卡片**：设备、驱动 + 签名（NVIDIA 原签 / 修改版 / 无签名）、Display Attached/Active、PCIe 链路（如 `Gen3 x16（max Gen3 / cap Gen3）`）、快速启动 / ASPM、最近自检、计划任务 / 触发器数量；点 **刷新状态** 重读（`scripts\status_summary.ps1 -Compact`，也可手动运行，完整版去掉 `-Compact`）。
 - **进度条**：启动读状态时滚动（异步查询，不卡界面）；安装时按构建步骤 `=== n/6` 显示确定进度（0→6%、0b→12%、1/6→22% … 6/6→82%、VBIOS 覆盖 40%、EFI 构建 80%、任务注册 92%、成功 100%）；恢复 / 工具运行滚动，完成后 100% 或隐藏。
-- **工具按钮行**：刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 清理旧版 / 切 Gen3 / 切 Gen2。
+- **工具按钮行**：刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 切 Gen3 / 切 Gen2。
 - **主按钮**：开始安装（或立即重启）/ 稍后重启 / 打开日志（失败时自动打开日志）/ 恢复原状（卸载）。
 - **高级选项 ▾**（默认折叠，两列面板）：
   - **开核：同时解锁 TPC/SM（22 → 24 SM）** — 默认关；勾选时先弹“开核提醒”确认；可能提高功耗 / 温度、跑分变低或个别卡不稳定。
@@ -69,7 +53,6 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | GUI 命令行模式 | `CMP30HX-Setup.exe --status` / `--self-test` / `--collect`（不开窗，需要管理员） |
 | 开关选项 | `--tpc` / `--no-tpc`、`--rebar` / `--no-rebar`、`--sign-efi` / `--no-sign-efi`、`--efi-gen3` / `--no-efi-gen3`、`--power-tweaks` / `--no-power-tweaks`、`--resume` |
 | 卸载 | GUI“恢复原状（卸载）”或 `CMP30HX-Setup.exe --uninstall [--yes]`（或 `scripts\uninstall_display.ps1`） |
-| 清理旧版 / 其它工具残留 | GUI“清理旧版”、`Clean-Old.cmd` 或 `CMP30HX-Setup.exe --clean-old`（或 `scripts\clean_old_tools.ps1`） |
 | 自检 / 跑分 / 烤机 | `verify_display.ps1`；`python scripts\bench_gpu.py`；`python scripts\bench_gpu.py --stress 60 [--json]` |
 | 功耗 / 频率 | `scripts\power_mode.ps1 -Limit 125\|145` / `-Restore`；`scripts\performance_mode.ps1`（锁频 1500–2100） |
 | 切 PCIe 目标 | `scripts\set_pcie_gen.ps1 -Gen 2` / `-Gen 3`（Gen3 → Gen2 需重启生效） |

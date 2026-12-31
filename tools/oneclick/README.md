@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.2.0 — display name "30HX 解锁工具")
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.1.0 — display name "30HX 解锁工具")
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -53,8 +53,8 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.2.0, simplified/restyled): window title and header title are
-**30HX 解锁工具** (subtitle "CMP 30HX 显示解锁 + PCIe Gen3 · 一键安装 / 恢复 · v1.2.0");
+Window layout (v1.1.0, simplified/restyled): window title and header title are
+**30HX 解锁工具** (subtitle "CMP 30HX 显示解锁 + PCIe Gen3 · 一键安装 / 恢复 · v1.1.0");
 a thin **progress bar** below the status line (marquee while reading status at
 startup / during restore and utility runs; determinate during install: build
 steps `=== n/6 ...` map to 22/34/46/58/70/82 %, VBIOS override 40 %, EFI built
@@ -69,7 +69,7 @@ run fails); a status line with the
 signature + Display Attached/Active + clock, PCIe link, Fast Startup/ASPM +
 last verification, task states + trigger count when elevated); a white log box;
 a flat **utility row** (刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 /
-清理旧版 / 切 Gen3 / 切 Gen2, 32 px high, light grey; 救急恢复 uses amber text); and the
+切 Gen3 / 切 Gen2, 32 px high, light grey; 救急恢复 uses amber text); and the
 bottom primary row (**开始安装** blue filled / **立即重启** green filled on the
 same slot, **稍后重启**, **打开日志**, **恢复原状（卸载）** red outline on the right).
 The five checkboxes (开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段, Gen3 稳定性)
@@ -97,12 +97,6 @@ card, log box and buttons re-layout when it is toggled or the window is resized.
   `backup\reg-before-display.reg` then removes our profile values, and restores
   Fast Startup / PCIe ASPM originals; afterwards offers 立即重启 / 稍后重启
   (keeps `vbios.rom` and the self-signed cert);
-- **清理旧版** asks for confirmation, then runs `scripts\clean_old_tools.ps1`
-  (same as `Clean-Old.cmd` / `--clean-old`): uninstalls the current / old
-  installation, backs up (to `work\backup\old-tools-*`) and removes conflicting
-  third-party tasks, leftover firmware boot entries, leftover ESP dirs and other
-  tools' ProgramData folders (e.g. `CMP30HXUnlocker`), and fixes a leftover
-  `RMPcieLinkSpeed=0x80000009`; keeps `vbios.rom` / certs / caches;
 - **打开日志** opens the current log (install / restore / utility runs each
   write `work\setup-gui-<mode>-<timestamp>.log`).
 
@@ -116,7 +110,6 @@ refreshed.
 CMP30HX-Setup.exe --status          print status summary (CLI, no window, needs elevation)
 CMP30HX-Setup.exe --self-test       verify_display.ps1 + bench_gpu.py (CLI)
 CMP30HX-Setup.exe --collect         pack reports + logs into Desktop\CMP30HX-报告包-*.zip (CLI)
-CMP30HX-Setup.exe --clean-old       uninstall old version + clean leftovers of rommel / CMP30HXUnlocker / Gen2 AIO ... (CLI)
 CMP30HX-Setup.exe [<vbios.rom>]     drag a rom / pass the path to skip auto-find
 CMP30HX-Setup.exe --tpc             tick the TPC/SM core unlock (still asks first)
 CMP30HX-Setup.exe --no-tpc          keep the TPC/SM core unlock off (default)
@@ -157,14 +150,14 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 ```
 
 Change the version string in `CMP30HXSetup.cs` (`GuiVersion` / `ver.Text`, currently
-`v1.2.0`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title
-is `30HX 解锁工具`) and `CHANGELOG.md` when releasing. v1.2.0 has five checkboxes inside 高级选项:
+`v1.1.0`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title
+is `30HX 解锁工具`) and `CHANGELOG.md` when releasing. v1.1.0 has five checkboxes inside 高级选项:
 开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
 (关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
 `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
 to `build_and_install.ps1`; the utility buttons call `status_summary.ps1`,
 `verify_display.ps1` + `bench_gpu.py`, `check_and_fix.ps1`, `set_pcie_gen.ps1`,
-`collect_reports.ps1`, `emergency_restore.ps1` and `clean_old_tools.ps1` from `scripts\` (or
+`collect_reports.ps1` and `emergency_restore.ps1` from `scripts\` (or
 `C:\ProgramData\cmp-display\`).
 
 ## Tested
@@ -211,11 +204,4 @@ rebuilt with csc (47,104 bytes, SHA-256
 `16e8b4d4d695b70e144314bd0fcc1f401b1934a7d3f61dd171636ffaf14b67d3`) — display
 name changed to **30HX 解锁工具** (window title, header title, About dialog);
 exe file name stays `CMP30HX-Setup.exe`; launch verified via UI Automation
-(window name "30HX 解锁工具", header "30HX 解锁工具", subtitle v1.1.0). v1.2.0 (2027-01-01):
-rebuilt with csc (49,152 bytes, SHA-256
-`9dea2cb2d77ee17a88d7a550612186a2e8fd06270892e88440664dceb51bd6fb`) adding the
-清理旧版 button (script `clean_old_tools.ps1`, CLI `--clean-old`); compile
-verified, `clean_old_tools.ps1` verified end-to-end from an elevated shell with
-probe leftovers (task, ProgramData folder, firmware entries, ESP `\EFI\40HX`)
-and followed by a successful `build_and_install.ps1` reinstall; the new button
-click itself was not automated.
+(window name "30HX 解锁工具", header "30HX 解锁工具", subtitle v1.1.0).

@@ -19,30 +19,14 @@ English companion of [`README.en.md`](../README.en.md); detailed Chinese version
 - If the install log says `needs a dedicated adapter` / `unsupported VBIOS layout`: run `python vbios\build_30hx_display_vbios.py <stock.rom> --diagnose` (read-only) and send the output (ideally with that card's `.rom`) to add an adapter.
 - Other brands / VBIOS versions: same layout is expected to adapt automatically; larger differences need a sample.
 
-## 1c. Clean old versions / other tool leftovers (recommended before a fresh install)
-
-The **清理旧版** button in the GUI utility row, `Clean-Old.cmd` in the repo root, `CMP30HX-Setup.exe --clean-old` or `scripts\clean_old_tools.ps1` (self-elevates) performs a "back up first, then remove" clean-up:
-
-1. runs `uninstall_display.ps1` to remove this tool's current / old installation (tasks, ESP EFI files, policy files, registry profile; restores Fast Startup / ASPM / power limit)
-2. backs up and removes conflicting third-party scheduled tasks (rommel / `CMP30HXUnlocker`, `CMP30HXmodtoGEN2` Gen2 AIO, Asus UnlockTool, AutoHeal, Guard ... by task-name pattern)
-3. backs up the firmware boot list to `work\backup\old-tools-*\bcd-firmware-before.txt`, then deletes leftover unlock entries (`CMP30HX NOFLR Display`, `CMP30HX Unlock`, `VBIOS-dump`, and any entry whose path is under `\EFI\CMP30HX*` / `\EFI\30HX\` / `\EFI\40HXUNLOCK*` ...; Windows Boot Manager is kept)
-4. backs up and removes leftover ESP directories: `\EFI\30HX`, `\EFI\40HX`, `\EFI\CMP30HX*`, `\EFI\CMPUNLOCKER`, `\EFI\30HXG3TEST`, `\EFI\40HXUNLOCK*`, ...
-5. moves other tools' folders under `C:\ProgramData` (e.g. `CMP30HXUnlocker`) into the backup
-6. corrects a leftover Gen2 lock `RMPcieLinkSpeed=0x80000009` to `5`
-
-- Everything removed is first copied to `C:\ProgramData\cmp-display\work\backup\old-tools-<timestamp>\` (task XML, firmware boot list, ESP dirs, ProgramData dirs), so it can be restored manually
-- **Kept**: `C:\ProgramData\cmp-display\vbios.rom` (stock VBIOS backup), `CMP30HX-SB.cer` / self-signed cert, tool and build caches (a reinstall needs neither a VBIOS file nor a capture)
-- Difference from "恢复原状 (uninstall)" / "救急恢复": those only remove this tool's own installation; **清理旧版** also handles leftovers of other 30HX unlock tools (old single-EFI installs, rommel, Gen2 AIO ...), so use it before upgrading from an old version or reinstalling
-- After cleaning, reinstall (`CMP30HX-Setup.exe` → 开始安装) and reboot
-
-## 2. Install and restore (GUI "30HX 解锁工具" v1.2.0)
+## 2. Install and restore (GUI "30HX 解锁工具" v1.1.0)
 
 `CMP30HX-Setup.exe` (repository root, display name **30HX 解锁工具**):
 
 - **Header**: About / Check for updates (queries the latest GitHub Release, compares with `v1.0.8`); tooltips on controls.
 - **Status card**: device, driver + signature (NVIDIA signed / modified / unsigned), Display Attached/Active, PCIe link (`Gen3 x16 (max Gen3 / cap Gen3)`), Fast Startup / ASPM, last self-test, task states + trigger count; **刷新状态** re-reads it (`scripts\status_summary.ps1 -Compact`; drop `-Compact` for the full text).
 - **Progress bar**: marquee while reading status at startup (async query) and during restore / utility runs; determinate during install (build steps `=== n/6`: 0 → 6 %, 0b → 12 %, 1/6 → 22 % ... 6/6 → 82 %, VBIOS override 40 %, EFI built 80 %, task registration 92 %, 100 % on success); hidden when idle.
-- **Utility row**: 刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 清理旧版 / 切 Gen3 / 切 Gen2.
+- **Utility row**: 刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 切 Gen3 / 切 Gen2.
 - **Primary row**: 开始安装 (or 立即重启) / 稍后重启 / 打开日志 (opens automatically on failure) / 恢复原状（卸载）.
 - **高级选项 ▾** (collapsed by default, two-column panel):
   - **开核：同时解锁 TPC/SM (22 → 24 SM)** — default OFF; asks for confirmation; may raise power / temperature, lower benchmark scores or make an individual card unstable.
@@ -70,7 +54,6 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | GUI CLI modes (no window, admin) | `CMP30HX-Setup.exe --status` / `--self-test` / `--collect` |
 | Option flags | `--tpc` / `--no-tpc`, `--rebar` / `--no-rebar`, `--sign-efi` / `--no-sign-efi`, `--efi-gen3` / `--no-efi-gen3`, `--power-tweaks` / `--no-power-tweaks`, `--resume` |
 | Uninstall | GUI 恢复原状（卸载） or `CMP30HX-Setup.exe --uninstall [--yes]` (or `scripts\uninstall_display.ps1`) |
-| Clean old version / other tool leftovers | GUI 清理旧版, `Clean-Old.cmd` or `CMP30HX-Setup.exe --clean-old` (or `scripts\clean_old_tools.ps1`) |
 | Verify / benchmark / stress | `verify_display.ps1`; `python scripts\bench_gpu.py`; `python scripts\bench_gpu.py --stress 60 [--json]` |
 | Power / clocks | `scripts\power_mode.ps1 -Limit 125\|145` / `-Restore`; `scripts\performance_mode.ps1` (lock 1500–2100 MHz) |
 | Switch PCIe target | `scripts\set_pcie_gen.ps1 -Gen 2` / `-Gen 3` (Gen3 → Gen2 takes effect after reboot) |
