@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the software-only display VBIOS override for ASUS CMP 30HX (TU116).
+"""Build the software-only display VBIOS override for CMP 30HX (TU116, ASUS / Colorful and other brands).
 
 Input : your own stock CMP 30HX VBIOS dump (VBIOS 90.16.58.00.21 or another
         30HX image with the same TU116 Option-ROM layout):
@@ -23,7 +23,9 @@ from VBIOS 90.16.58.00.21 is the reference layout and its pinned output is
 8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee; a different
 30HX VBIOS with the same layout gets the same edits and its own output hash.
 If an anchor is missing the script stops with an explicit message instead of
-writing a broken image.
+writing a broken image; run with --diagnose to print every anchor candidate
+(useful for other brands such as Colorful 30HX, which are not individually
+tested yet - send the diagnose output or the .rom to add an adapter).
 
 The patch restores the display tables that the mining VBIOS gutted:
   * BIT token display-table pointers (TMDS / DISPLAY / DP)
@@ -43,6 +45,7 @@ monitor and flicker regardless.
 """
 import argparse
 import hashlib
+import re
 import struct
 import sys
 from pathlib import Path
@@ -273,16 +276,21 @@ def find_dp_table(rom: bytes):
         else:
             # Different gutted skeleton: DP table magic + header[11] (0x19 stock
             # / 0x28 calibrated) with room for the 120-byte LEVELS table at +0x1B.
-            cands = [c for c in find_all(rom, DP_TABLE_MAGIC)
-                     if c >= 0x20 and c + DP_LEVELS_REL + len(DP_LEVELS) <= len(rom)
-                     and rom[c + DP_HDR11_REL] in (0x19, 0x28)]
-            if len(cands) != 1:
+            magic = [c for c in find_all(rom, DP_TABLE_MAGIC)
+                     if c >= 0x20 and c + DP_LEVELS_REL + len(DP_LEVELS) <= len(rom)]
+            cands = [c for c in magic if rom[c + DP_HDR11_REL] in (0x19, 0x28)]
+            if len(cands) == 1:
+                dp = cands[0]
+                mode = "magic"
+            elif len(cands) == 0 and len(magic) == 1:
+                dp = magic[0]
+                mode = "magic"
+            else:
                 raise SystemExit(
-                    "DP table not found (no stock/calibrated DP LEVELS table and no unique 42 0d 02 table "
-                    "with header[11] 0x19/0x28) - this 30HX VBIOS has a different layout and needs a dedicated adapter"
+                    "DP table not found (no stock/calibrated DP LEVELS table; 42 0d 02 candidates: "
+                    + ", ".join(hex(c) for c in magic) + ") - this 30HX VBIOS has a different layout and needs a "
+                    "dedicated adapter (run with --diagnose and send the output)"
                 )
-            dp = cands[0]
-            mode = "magic"
     else:
         raise SystemExit(f"ambiguous DP LEVELS placeholder hits: {[hex(h) for h in holders]}")
     if dp < 0 or rom[dp:dp + 3] != DP_TABLE_MAGIC:
@@ -441,7 +449,24 @@ def build(stock_rom: bytes):
             return
         if len(locs) > 1:
             raise SystemExit(f"[{label}] stock pattern {old.hex()} found {len(locs)} times - unsupported layout")
-        raise SystemExit(f"[{label}] stock pattern {old.hex()} not found - unsupported VBIOS layout")
+        # Tolerant fallback for other brands (e.g. Colorful): same GPIO HPD entry layout,
+        # slightly different skeleton bytes (pin unchanged, byte2=0, byte3 = function/port,
+        # byte4 low nibble 0xF, byte5 0/1, byte1 0xFF or already the patched value).
+        pin = old[0]
+        sniff = []
+        for i in range(0, len(raw) - 6):
+            if (raw[i] == pin and raw[i + 2] == 0x00 and raw[i + 3] == old[3]
+                    and (raw[i + 4] & 0x0F) == 0x0F and raw[i + 5] in (0x00, 0x01)
+                    and raw[i + 1] in (0xFF, new[1])):
+                sniff.append(i)
+        if len(sniff) == 1:
+            report["warnings"].append(
+                f"{label}: exact reference HPD bytes not found; patched a similar GPIO HPD entry at "
+                f"0x{sniff[0]:x} ({bytes(raw[sniff[0]:sniff[0] + 6]).hex()} -> {new.hex()})")
+            put_any(sniff[0], new, label)
+            return
+        raise SystemExit(f"[{label}] stock pattern {old.hex()} not found - unsupported VBIOS layout "
+                         f"(non-reference VBIOS such as Colorful 30HX may need an adapter; run with --diagnose and send the output)")
 
     # ---- find all tables first (fail early, nothing written yet) ----
     toks = parse_bit_tokens(raw)
@@ -467,10 +492,36 @@ def build(stock_rom: bytes):
         report["warnings"].append("TMDS table matched by magic + DISPLAY adjacency (non-stock placeholder values); "
                                   "relative calibration bytes overwritten")
 
-    # 1. BIT token pointers to the (existing) display tables.
-    put(p_tmds, b"\x00\x00", struct.pack("<H", tmds_off), "BIT TMDS ptr")
-    put(p_disp, bytes.fromhex("0000020000"), struct.pack("<H", disp_off) + bytes.fromhex("000200"), "BIT DISPLAY ptr")
-    put(p_dp, b"\x00\x00", struct.pack("<H", dp_off), "BIT DP ptr")
+    # 1. BIT token pointers to the (existing) display tables.  A non-reference
+    #    (e.g. Colorful) ROM may keep a non-zero placeholder pointer; if the target
+    #    is not a real display table, overwrite it and log a warning.
+    def put_ptr(off: int, new: bytes, label: str, name: str, magic: bytes, old: bytes = b"\x00\x00"):
+        cur = bytes(raw[off:off + len(new)])
+        if cur == new:
+            report["already"] += 1
+            return
+        if cur == old:
+            put(off, old, new, label)
+            return
+        if len(cur) == 2 and len(new) == 2:
+            ptr = struct.unpack("<H", cur)[0]
+            if ptr == 0 or ptr + 3 > len(raw) or raw[ptr:ptr + 3] != magic:
+                report["warnings"].append(f"{label}: unexpected placeholder pointer {cur.hex()} at 0x{off:x} -> 0x{struct.unpack('<H', new)[0]:x}")
+                put_any(off, new, label)
+                return
+        if len(cur) == 5 and len(new) == 5:
+            ptr = struct.unpack_from("<H", cur, 0)[0]
+            if cur[2:5] == new[2:5] and (ptr == 0 or ptr + 3 > len(raw) or raw[ptr:ptr + 3] != magic):
+                report["warnings"].append(f"{label}: unexpected placeholder pointer {cur[0:2].hex()} at 0x{off:x} -> 0x{disp_off:x}")
+                put_any(off, new, label)
+                return
+        raise SystemExit(f"[{label}] @0x{off:x}: unexpected bytes {cur.hex()} (expected stock {old.hex()} or already-patched {new.hex()}) - "
+                         f"this 30HX VBIOS has a different layout and needs a dedicated adapter (run with --diagnose)")
+
+    put_ptr(p_tmds, struct.pack("<H", tmds_off), "BIT TMDS ptr", "TMDS", TMDS_TABLE_MAGIC)
+    put_ptr(p_disp, struct.pack("<H", disp_off) + bytes.fromhex("000200"), "BIT DISPLAY ptr", "DISPLAY", DISPLAY_TABLE_MAGIC,
+            bytes.fromhex("0000020000"))
+    put_ptr(p_dp, struct.pack("<H", dp_off), "BIT DP ptr", "DP", DP_TABLE_MAGIC)
 
     # 2. GPIO v4.1 HPD entries.
     for old_hex, new_hex, label in GPIO_HPD_PATCHES:
@@ -577,6 +628,62 @@ def build(stock_rom: bytes):
     return raw, report
 
 
+def cmd_diagnose(path: Path) -> int:
+    """Print structural anchor candidates (read-only) for other-brand 30HX VBIOS."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        print(f"cannot read {path}: {exc}")
+        return 1
+    print(f"file: {path} ({len(data)} bytes) sha256={sha256_hex(data)}")
+    for m in re.finditer(rb"Version\s+([0-9][0-9A-Za-z._-]{3,})", data):
+        print("  version string:", m.group(1).decode("ascii", "replace"))
+    try:
+        stock = extract_option_rom(data, str(path))
+    except SystemExit as exc:
+        print("  extract_option_rom FAILED:", exc)
+        return 1
+    print(f"  Option ROM: {len(stock)} bytes sha256={sha256_hex(stock)}"
+          + (" (reference 90.16.58.00.21)" if sha256_hex(stock) == STOCK_ROM_SHA else " (non-reference)"))
+    toks = None
+    try:
+        toks = parse_bit_tokens(stock)
+        print("  BIT tokens: " + ", ".join(f"0x{k:02x}(ver={v},size={s},ptr=0x{p:x})" for k, (v, s, p) in sorted(toks.items())))
+        for tid, nm in ((0x54, "TMDS"), (0x55, "DISPLAY"), (0x64, "DP")):
+            print(f"  token {nm} (0x{tid:02x}): " + ("present" if tid in toks else "MISSING"))
+    except SystemExit as exc:
+        print("  BIT parse FAILED:", exc)
+    for fn, nm in ((lambda: find_tmds_table(stock), "TMDS table"),
+                   (lambda: find_dp_table(stock), "DP table"),
+                   (lambda: find_dcb_and_connector(stock), "DCB/Connector")):
+        try:
+            print(f"  {nm}:", fn())
+        except SystemExit as exc:
+            print(f"  {nm} FAILED:", exc)
+    if toks and all(k in toks for k in (0x54, 0x55, 0x64)):
+        print("  BIT token data bytes: tmds=%s disp=%s dp=%s" % (
+            stock[toks[0x54][2]:toks[0x54][2] + 6].hex(),
+            stock[toks[0x55][2]:toks[0x55][2] + 8].hex(),
+            stock[toks[0x64][2]:toks[0x64][2] + 6].hex()))
+    print("  TMDS magic hits:", [hex(x) for x in find_all(stock, TMDS_TABLE_MAGIC)])
+    print("  DISPLAY magic hits:", [hex(x) for x in find_all(stock, DISPLAY_TABLE_MAGIC)])
+    print("  DP magic hits:", [hex(x) for x in find_all(stock, DP_TABLE_MAGIC)])
+    print("  PADCTL pattern sites:", len(find_all(stock, PADCTL_PATTERN)))
+    for old_hex, new_hex, label in GPIO_HPD_PATCHES:
+        print(f"  GPIO {label}: exact_stock={len(find_all(stock, bytes.fromhex(old_hex)))} patched={len(find_all(stock, bytes.fromhex(new_hex)))}")
+    print("  checksum segments:", " ".join(f"[0x{a:x},0x{b:x})" for a, b in checksum_segments(stock)))
+    try:
+        rom, report = build(stock)
+        print(f"  build OK: patched={report['patched']} already={report['already']} "
+              f"output sha256={sha256_hex(bytes(rom))}")
+        for w in report["warnings"]:
+            print("  warning:", w)
+    except SystemExit as exc:
+        print("  build FAILED:", exc)
+    print("  (diagnose is read-only; send this output with the VBIOS dump to add support for a new brand/layout)")
+    return 0
+
+
 def main() -> int:
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -590,6 +697,9 @@ def main() -> int:
                          "the original dump file nor a VBIOS capture reboot")
     ap.add_argument("--check", action="store_true",
                     help="only check that the input is a supported 30HX VBIOS (patch in memory, do not write)")
+    ap.add_argument("--diagnose", action="store_true",
+                    help="read-only structural report (anchors, GPIO/PADCTL matches, build result/errors) for "
+                         "other-brand 30HX VBIOS such as Colorful")
     args = ap.parse_args()
     src = args.input
     if src is None:
@@ -599,6 +709,8 @@ def main() -> int:
                 break
     if src is None:
         ap.error("stock VBIOS input not given and 30hx-stock-90.16.58.00.21.rom not found")
+    if args.diagnose:
+        return cmd_diagnose(src)
     try:
         data = src.read_bytes()
     except OSError as exc:

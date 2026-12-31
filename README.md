@@ -9,6 +9,7 @@
 | 功能 | 一句话说明 |
 |---|---|
 | 显示解锁（DP / DVI） | EFI 打开显示引擎与显示熔丝影子，Windows 用 `vbios` 注册表覆盖补回显示表；DP（J1）实测点亮，DVI（J5）未接屏实测 |
+| 多品牌 VBIOS | 按结构自动适配（ASUS 完整实测；**七彩虹 30HX 及其它品牌已做结构适配，未逐一实测**）；安装器自动抓取本卡 VBIOS；失败时 `--diagnose` 输出锚点信息再补适配 |
 | PCIe Gen3（两级 EFI，默认开） | EFI 阶段打开 Gen3 能力 + Windows 任务 `CMP30HX-Gen3Speed` 训练链路（5 个触发器，含睡眠唤醒后重训；失败回退 Gen2） |
 | Gen3 稳定性 | 默认关闭快速启动与 PCIe ASPM（原值保存，卸载恢复）；每次开机写 `work\boot-health.log` 健康记录 |
 | TPC/SM 开核（可选，默认关） | 勾选或 `-TpcUnlock` 才把 22 SM 解到 24 SM |
@@ -48,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ## 重要说明
 
-- 仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33 上完整实测；其它品牌 / 主板 / 驱动 / VBIOS 需自行验证（其它 VBIOS 按结构自动适配，未逐一实测）。
+- 仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33 上完整实测；**七彩虹 30HX 等其它品牌 / 主板 / 驱动 / VBIOS 需自行验证**：VBIOS 覆盖按结构自动适配（已加入对非参考 HPD 骨架、占位 BIT 指针的容错，并提供 `--diagnose`），但七彩虹实卡尚未实测。
 - EFI Gen3 的 Retrain 位轮询在本机 `retrain=false`，**实际链路训练由 Windows 任务完成**（约 7–9 秒）；RM 只报 Gen1/Gen2 的板子（X99）效果未实测；ReBAR 8 GiB 生效、Secure Boot 开启 + 自签、硬件编解码、DVI 均未实测。
 - 不要同时混装其它 30HX 解锁工具（rommel v1.1、Asus v2.3、`CMP30HXmodtoGEN2` 等）；证据不足的结论已标为“可能”。
 

@@ -1,4 +1,4 @@
-﻿# Software display VBIOS override (CMP 30HX, TU116)
+﻿# Software display VBIOS override (CMP 30HX, TU116 — ASUS / Colorful and other brands)
 
 The stock CMP 30HX mining Option ROM has its display tables gutted (DCB /
 connector count 0, placeholder display tables), so Windows exposes no usable
@@ -8,9 +8,13 @@ display outputs. This script patches **your own** stock VBIOS dump into a
 
 The patcher is **structure-driven**: it parses the BIT token table and locates
 the tables by signatures/anchors, so a different 30HX VBIOS with the same
-TU116 table layout (e.g. `90.16.58.00.2E`) is expected to be adapted
-automatically (not individually tested); the 90.16.58.00.21 reference dump is
-tested byte-for-byte.
+TU116 table layout (e.g. ASUS `90.16.58.00.2E`, Colorful 30HX and other brands)
+is expected to be adapted automatically; the 90.16.58.00.21 reference dump is
+tested byte-for-byte, **other brands (including Colorful) are not individually
+tested yet**. Tolerant fallbacks cover non-reference GPIO HPD skeleton bytes and
+non-zero placeholder BIT pointers (with warnings); when an anchor is missing,
+run `--diagnose` (read-only) and send the output with the `.rom` to add an
+adapter.
 
 ## Usage
 
@@ -21,7 +25,23 @@ python build_30hx_display_vbios.py 30hx-stock-90.16.58.00.21.rom
 python build_30hx_display_vbios.py stock-option-rom.bin -o out.rom
 # validate only (patch in memory, no file written)
 python build_30hx_display_vbios.py some-30hx.rom --check
+# read-only structural diagnosis (anchors / GPIO / PADCTL / build result) for other brands
+python build_30hx_display_vbios.py colorful-30hx.rom --diagnose
 ```
+
+### Other brands (Colorful 30HX, etc.)
+
+- The installer captures the card's own VBIOS automatically (`VbiosGrab` in
+  Windows, UEFI dumper fallback) and runs this script on it; no ASUS ROM is
+  needed. Nothing is flashed.
+- Colorful 30HX (TU116, `10de:2189`) is expected to work through the same
+  structure-driven anchors (DCB/Connector placeholder, TMDS/DISPLAY adjacency,
+  DP magic, GPIO HPD sniff, PADCTL pattern, PCIR/`VN` checksum segments), but
+  **has not been tested on a Colorful card yet**. If the installer stops with
+  `needs a dedicated adapter`, run
+  `python vbios\build_30hx_display_vbios.py <colorful-stock.rom> --diagnose`
+  and send the output (plus the `.rom` if possible) — a small adapter can then
+  be added.
 
 Reference SHA-256 values for VBIOS `90.16.58.00.21`:
 

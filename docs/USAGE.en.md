@@ -11,6 +11,13 @@ English companion of [`README.en.md`](../README.en.md); detailed Chinese version
 - Internet access on first run (Git / Python / Rust toolchain + `nv-uefi-unlocker` inputs are downloaded to `C:\ProgramData\cmp-display`). No preinstalled tools or VBIOS file are required.
 - Do not mix with other 30HX unlock tools (rommel v1.1, Asus v2.3, `CMP30HXmodtoGEN2`, ...): EFI / tasks / `BootOrder` will conflict.
 
+## 1b. Colorful and other-brand 30HX
+
+- The installer captures **the card's own VBIOS** (in-Windows `VbiosGrab`, UEFI dumper fallback) and builds the override from it; no ASUS ROM is needed and nothing is flashed.
+- **Colorful 30HX** (TU116, `10de:2189`) uses the same structure-driven anchors (DCB/Connector placeholder, TMDS/DISPLAY adjacency, DP magic, tolerant GPIO HPD sniff, PADCTL pattern, PCIR/`VN` checksum segments); tolerant fallbacks for non-reference HPD skeleton bytes and placeholder BIT pointers were added (with warnings), but **a Colorful card has not been tested yet**.
+- If the install log says `needs a dedicated adapter` / `unsupported VBIOS layout`: run `python vbios\build_30hx_display_vbios.py <stock.rom> --diagnose` (read-only) and send the output (ideally with that card's `.rom`) to add an adapter.
+- Other brands / VBIOS versions: same layout is expected to adapt automatically; larger differences need a sample.
+
 ## 2. Install and restore (GUI "30HX 解锁工具" v1.1.0)
 
 `CMP30HX-Setup.exe` (repository root, display name **30HX 解锁工具**):
@@ -120,7 +127,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 ## 7. Limitations and notes
 
 - Fully tested only on **ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33**; other brands / boards / drivers / VBIOS need their own verification.
-- Other 30HX VBIOS layouts are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` (provide that card's `.rom`).
+- Other 30HX VBIOS layouts (including **Colorful 30HX**) are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` — run `--diagnose` and send the output / `.rom` for an adapter (see section 1b).
 - **A modified driver is required**; RainCandy 621.72 is only a recommendation (fully tested), not mandatory; the official signed driver was not made to work (one report so far, root cause not isolated).
 - EFI Gen3 retrain poll logged `retrain=false` in both stages on the test box: **actual link training is done by the Windows task** (~7–9 s); boards where RM reports Gen1/Gen2 only (X99 report) are **not verified**.
 - ReBAR 8 GiB activation, Secure Boot **on** + self-signed EFI, hardware NVDEC / NVENC codec tests and DVI (J5) are not verified/tested.

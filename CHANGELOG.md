@@ -2,6 +2,8 @@
 
 ## v1.0.8 — 2027-01-01
 
+- **其它品牌 VBIOS 适配增强（七彩虹 30HX 等）**：`vbios/build_30hx_display_vbios.py` 增加容错回退（GPIO HPD 骨架字节不同于参考 ROM、BIT 指针为非零占位时自动覆盖并打 warning）与只读 `--diagnose` 诊断模式（打印 VBIOS 版本串、BIT token、TMDS/DISPLAY/DP/DCB 锚点候选、GPIO/PADCTL 命中、校验段与 build 结果）；安装器仍自动抓取本卡 VBIOS 生成覆盖；七彩虹 30HX **尚未实卡实测**，缺锚点时用 `--diagnose` 输出 / `.rom` 补适配。
+
 - **ReBAR 8 GiB（可选，默认关，实验性）**：安装器 / GUI 新增 ReBAR 选项（`-Rebar` / `--rebar` 开启，`-NoRebar` / `--no-rebar` 关闭；GUI 勾选时弹出提醒），写 EFI 策略文件 `\EFI\40HX\REBAR.CFG`（`CMP40HX_REBAR_V1=1/0`，默认 `=0`）；EFI 已有上游 cmpunlocker 的 ReBAR 阶段（无需改 EFI），交接前尝试把 BAR1 重定位到 8 GiB 对齐的 64 位 MMIO 窗口，条件不满足时记录 `SKIPPED` 并保留原 BAR；卸载脚本同时删除 `REBAR.CFG`。
 - **视频引擎（NVDEC / NVENC）**：EFI 的 FULL 熔丝阶段本来就会清 `OPT_NVDEC_DISABLE` / `OPT_NVENC_DISABLE` / `OPT_VIDEO_21274`；本次补文档、Check-And-Fix 诊断、报告与 `bench_gpu.py` 的 `nvcuvid.dll` / `nvEncodeAPI64.dll` 检查。
 - **PCIe Gen2 / Gen3 切换**：新增 `scripts/set_pcie_gen.ps1 -Gen 2|3`（先立即尝试，再把开机任务 `CMP30HX-Gen3Speed` 的目标改成 `--gen 2 --wait 120` 或 `--gen 3 --wait 120 --fallback-gen2`）；`Gen3Set.cs` 的 `--gen 2` 改为精确目标 Gen2（可把已是 Gen3 的链路降级；测试机 RM 对在线 Gen3→Gen2 返回 `0x56`，所以降级在下次重启后生效）；`Check-And-Fix` 保留显式 Gen2 模式、不再强行改回 Gen3，并在 Gen2 模式下按 Gen2 验证。
