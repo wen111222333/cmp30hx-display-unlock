@@ -1,5 +1,10 @@
 # 更新日志
 
+## v1.0.3 — 2026-12-31
+
+- 把“检查”和“修复”合并成单一工具 `Check-And-Fix.cmd` / `scripts/check_and_fix.ps1`：一次运行完成 检查 → 自动修复 → 生成完整只读诊断报告（`CMP30HX-诊断报告-*.txt`），修复日志在 `CMP30HX-检查与修复-*.txt`；移除单独的 `Collect-Report.cmd` / `scripts/collect_report.ps1`。
+- 安装器只复制 `check_and_fix.ps1` 到 `C:\ProgramData\cmp-display\`（不再复制 `collect_report.ps1`），卸载时清除。
+
 ## v1.0.2 — 2026-12-31
 
 - 新增只读诊断工具 `Collect-Report.cmd` / `scripts/collect_report.ps1`：一键收集系统/UEFI/Secure Boot、显卡与驱动、GPU 注册表 profile、已安装文件、ESP 上的 EFI / `TPC.CFG` / EFI 日志（对照本次开机时间判断 EFI 有没有运行）、`bcdedit` 启动项、计划任务、`gen3-set.log` 等日志，并跑一次 `verify_display.ps1`；报告写到桌面 `CMP30HX-诊断报告-*.txt`。安装器会把脚本复制到 `C:\ProgramData\cmp-display\`。

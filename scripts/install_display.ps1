@@ -152,7 +152,7 @@ foreach ($n in 'DevicesConnected', 'RmDisableGsp', 'RmDisableDisplay', 'EdidLock
 Write-Host "[+] registry profile applied under $short"
 
 # 4. Install helper scripts and the SYSTEM startup task.
-foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py', 'performance_mode.ps1', 'collect_report.ps1', 'check_and_fix.ps1') {
+foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py', 'performance_mode.ps1', 'check_and_fix.ps1') {
     Copy-Item -LiteralPath (Join-Path $here $f) -Destination (Join-Path $InstallDir $f) -Force
 }
 $taskName = 'CMP30HX-DisplayBootNext'
