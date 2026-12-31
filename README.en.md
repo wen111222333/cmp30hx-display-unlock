@@ -1,25 +1,34 @@
-# 30HX Unlock Tool — CMP 30HX Display Unlock + PCIe Gen3 (Windows)
+# CMP 30HX Display Output Unlock (DP / DVI) + PCIe Gen3 (Windows, pure software)
 
 [中文 README](README.md)
 
-Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights up DP / DVI, switches PCIe to Gen3 x16, optionally unlocks TPC/SM cores (22 → 24 SM), and ships one-click install / restore, Check-And-Fix, emergency restore and stress-test tooling. **No SPI flashing, no fuse programming, no driver modification.**
+This repository primarily publishes the **pure-software display output (DP / DVI) unlock code** for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): the UEFI unlock EFI (NOFLR display unlock, with optional Gen3 / TPC / ReBAR / video-engine stages) and the structure-driven VBIOS override generator that restores the display tables gutted from the mining VBIOS. **No SPI flashing, no fuse programming, no driver modification.**
 
-## Features
+`CMP30HX-Setup.exe` (the "30HX 解锁工具" GUI) is an **additional one-click installer tool** that wraps the core code and helper scripts; the core code can also be built / used without the GUI via [`efi/README.md`](efi/README.md), [`vbios/README.md`](vbios/README.md) and [`scripts/README.md`](scripts/README.md).
 
-| Feature | In one line |
+## Core code: DP / DVI display output unlock
+
+| Component | Description |
 |---|---|
-| Display unlock (DP / DVI) | EFI opens display engine / display fuse shadows, Windows restores the display tables via a `vbios` registry override; DP (J1) tested, DVI (J5) tables patched but not tested with a monitor |
-| Multi-brand VBIOS | Structure-driven: ASUS `90.16.58.00.21` fully tested; **the Colorful 30HX (`90.16.58.00.27`) VBIOS patch was verified on the card's own stock ROM** (same anchors, 77 edits, output hash matches the override built on that card; DP output there still needs a monitor/EDID to confirm). The installer captures the card's own VBIOS; if an anchor is missing use `--diagnose` and send the output for an adapter |
-| PCIe Gen3 (two-stage EFI, default ON) | EFI stage opens Gen3 capability + Windows task `CMP30HX-Gen3Speed` trains the link (5 triggers incl. wake-from-sleep; falls back to Gen2) |
-| Gen3 stability | Fast Startup + PCIe ASPM disabled by default (originals saved, restored on uninstall); one health line per boot in `work\boot-health.log` |
-| TPC/SM unlock (opt-in, default OFF) | tick the box or pass `-TpcUnlock` to unlock 22 → 24 SM |
-| ReBAR 8 GiB (opt-in, default OFF, experimental) | needs BIOS Above 4G Decoding + free 8 GiB MMIO window, otherwise EFI skips it; not verified to activate on the test board |
-| Video engines | EFI fuse stage clears NVDEC / NVENC / VIDEO disable shadows (userspace DLL check only, no hardware codec test) |
-| Secure Boot self-sign (opt-in, advanced) | signs the ESP EFI and exports `CMP30HX-SB.cer`; you must append it to BIOS Authorized Signatures (db) yourself |
-| Installer (GUI v1.2.0 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options, About / Check updates, tooltips, remembers choices, auto-opens the log on failure, clean old versions / other tool leftovers, CLI modes |
-| Check-And-Fix | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
-| Collect reports / emergency restore / clean old | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE); 清理旧版 (GUI button / `Clean-Old.cmd` / `--clean-old`) uninstalls the old install and backs up + removes leftovers of other 30HX tools |
-| Stress / power / link | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
+| `efi/cmpunlocker-30hx-display.patch` ([`efi/README.md`](efi/README.md)) | UEFI display unlock patch: five volatile privileged writes in UEFI open the display engine / display fuse shadows, with **no pre-handoff FLR** (NOFLR), carrying the display state straight into the Windows driver; optional two-stage Gen3, NVDEC/NVENC shadows and TPC/ReBAR switches. `efi/make_payload.py` builds the 5-write / 4-gate payloads |
+| `vbios/build_30hx_display_vbios.py` ([`vbios/README.md`](vbios/README.md)) | Structure-driven VBIOS override generator: parses the BIT tokens, locates TMDS / DISPLAY / DP / GPIO HPD / DCB / Connector / PADCTL tables, patches only the display tables and recomputes the sum8 checksums; outputs a 327,168-byte Option ROM for the driver's `vbios` registry override (nothing is flashed to SPI) |
+| Sample verification | ASUS `90.16.58.00.21` fully tested (output `8e958d28…`); Colorful 30HX `90.16.58.00.27` verified against the card's own stock ROM (same layout, 77 edits, 0 warnings, output `de1ef5e7…` matches the build on that card; DP output there still needs a monitor to confirm) |
+| Low-level scripts (optional) | `scripts/build_and_install.ps1` runs the complete flow from a stock VBIOS to an installed unlock (`-StockVbios` / `-AutoDump`, `-TpcUnlock`, `-Rebar`, `-NoEfiGen3`, ...); `scripts/install_display.ps1` / `uninstall_display.ps1` install / remove the EFI, policy files and registry override |
+
+Common commands without the GUI:
+
+```powershell
+# 1) Build the display-table override ROM (--check = read-only validation, --diagnose = anchor report)
+python vbios\build_30hx_display_vbios.py <stock-vbios.rom> -o 30hx-display-override-final.rom
+
+# 2) Build the EFI: apply efi/cmpunlocker-30hx-display.patch, build payloads, compile with Rust
+#    (dependencies and steps in efi/README.md); output is cmp40-unlock-full.efi
+
+# 3) Install: ESP EFI, vbios registry override, boot entry and scheduled tasks (administrator)
+powershell -ExecutionPolicy Bypass -File scripts\build_and_install.ps1 -StockVbios <stock-vbios.rom>
+```
+
+Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
 
 ## Main work and innovations
 
@@ -29,14 +38,21 @@ Compared with the 40HX (TU106) scheme (the underlying EFI, Booter/TX assets and 
 - **Approach: only five volatile privileged writes** — open `DEBUGCTRL_PLM` / `FLOORSWEEP_PLM`, write `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`, then close the gates before handoff; no fuse data is written, yet the unlocked state survives into Windows without a FLR.
 - **Different: display tables only, no clock tables** — 40HX needs rebuilt PROG / P-State clocks and DP script patches; the stock 30HX clock tables are usable, and copying those patches may cause occasional 120 / 144 Hz flicker (single-card A/B, limited evidence), so only BIT pointers, GPIO, DCB/Connector, TMDS, DP `header[11]` + `LEVELS` and `PADCTL` are patched.
 - **Approach: two-stage EFI to keep both Gen3 and the NOFLR display** — the Gen3 stage needs a post-Gen3 FLR for cleanup, while the display unlock must not FLR; so `BOOTX64.EFI` (Gen3 stage) → `DISPLAY.EFI` (NOFLR display stage, re-applying TLS while the gates are still open) → Windows. The 4-gate payload has the same layout as community tools (SHA-256 `56e5addb…`).
-- **Tooling**: structure-driven VBIOS patcher, one-click GUI, Check-And-Fix / Emergency-Restore / stress / power / link switching / boot health — engineering work to make the ideas above rollback-able and diagnosable.
+- **Tooling**: the structure-driven VBIOS patcher (core); the one-click GUI installer, Check-And-Fix / Emergency-Restore / clean-old / stress / power / link switching / boot health are **additional tools** that make the ideas above rollback-able and diagnosable.
 
-Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
+## Additional tool: CMP30HX-Setup.exe (GUI "30HX 解锁工具" v1.2.0)
 
-## Quick start
+`CMP30HX-Setup.exe` is an **additional one-click install / management tool** (the core unlock code is still the EFI patch and the VBIOS override generator above). It wraps the core code and helper scripts in a GUI:
+
+- Install / restore: captures the card's own VBIOS automatically or uses a given `.rom`, builds the override and EFI, writes them to the ESP and registry; **开始安装** / **恢复原状（卸载）**
+- Status card, progress bar, **高级选项 ▾** (TPC off / ReBAR off / Secure Boot self-sign off / EFI Gen3 on / Gen3 stability on by default)
+- Utility row: refresh status / benchmark & self-test / Check-And-Fix (`Check-And-Fix.cmd`) / collect reports / emergency restore (`Emergency-Restore.cmd`, works from WinRE) / **清理旧版** (`Clean-Old.cmd`, uninstalls the old install and backs up + removes leftovers of rommel / `CMP30HXUnlocker` / Gen2 AIO ...) / switch Gen3 / switch Gen2
+- About / check updates, tooltips, remembered choices (`gui-prefs.ini`), auto-open log on failure, CLI `--status` / `--self-test` / `--collect` / `--clean-old`
+
+Quick start with the additional GUI:
 
 1. Download `cmp30hx-display-unlock.zip` from [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest), verify it against `SHA256SUMS.txt` (`Verify-Release.cmd` or `Get-FileHash`), and extract it locally.
-2. Run `CMP30HX-Setup.exe` (30HX 解锁工具) as administrator and click **开始安装** (Start install). Recommended defaults are used (TPC off / ReBAR off / self-sign off / EFI Gen3 on / Gen3 stability on); open **高级选项 ▾** to change them.
+2. Run `CMP30HX-Setup.exe` (30HX 解锁工具) as administrator and click **开始安装** (Start install). Recommended defaults are used; open **高级选项 ▾** to change them.
 3. Click **立即重启** (Reboot now).
 4. Verify after reboot:
 
@@ -45,7 +61,24 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 # expected: VERIFICATION: PASS
 ```
 
-**Requirements**: Windows 10/11 64-bit; a **modified (patched) NVIDIA driver** for the 30HX installed (required; the fully tested RainCandy 621.72 is **recommended**, other modified drivers also work; **the official NVIDIA-signed driver was not made to work — it may fail with Code 43**); an iGPU or second GPU (for install / first reboot); a monitor on the 30HX DP port; internet access (toolchains are downloaded on first run).
+**Requirements** (same for the GUI and manual install): Windows 10/11 64-bit; a **modified (patched) NVIDIA driver** for the 30HX installed (required; the fully tested RainCandy 621.72 is **recommended**, other modified drivers also work; **the official NVIDIA-signed driver was not made to work — it may fail with Code 43**); an iGPU or second GPU (for install / first reboot); a monitor on the 30HX DP port; internet access (the GUI downloads toolchains on first run).
+
+## Features
+
+| Feature | In one line |
+|---|---|
+| Display unlock (DP / DVI, core) | EFI opens display engine / display fuse shadows, Windows restores the display tables via a `vbios` registry override; DP (J1) tested, DVI (J5) tables patched but not tested with a monitor |
+| Multi-brand VBIOS (core) | Structure-driven: ASUS `90.16.58.00.21` fully tested; **the Colorful 30HX (`90.16.58.00.27`) VBIOS patch was verified on the card's own stock ROM** (same anchors, 77 edits, output hash matches the override built on that card; DP output there still needs a monitor/EDID to confirm). The installer captures the card's own VBIOS; if an anchor is missing use `--diagnose` and send the output for an adapter |
+| PCIe Gen3 (two-stage EFI, default ON) | EFI stage opens Gen3 capability + Windows task `CMP30HX-Gen3Speed` trains the link (5 triggers incl. wake-from-sleep; falls back to Gen2) |
+| Gen3 stability | Fast Startup + PCIe ASPM disabled by default (originals saved, restored on uninstall); one health line per boot in `work\boot-health.log` |
+| TPC/SM unlock (opt-in, default OFF) | tick the box or pass `-TpcUnlock` to unlock 22 → 24 SM |
+| ReBAR 8 GiB (opt-in, default OFF, experimental) | needs BIOS Above 4G Decoding + free 8 GiB MMIO window, otherwise EFI skips it; not verified to activate on the test board |
+| Video engines | EFI fuse stage clears NVDEC / NVENC / VIDEO disable shadows (userspace DLL check only, no hardware codec test) |
+| Secure Boot self-sign (opt-in, advanced) | signs the ESP EFI and exports `CMP30HX-SB.cer`; you must append it to BIOS Authorized Signatures (db) yourself |
+| Installer (additional, GUI v1.2.0 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options, About / Check updates, tooltips, remembers choices, auto-opens the log on failure, clean old versions / other tool leftovers, CLI modes |
+| Check-And-Fix (additional) | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
+| Collect reports / emergency restore / clean old (additional) | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE); 清理旧版 (GUI button / `Clean-Old.cmd` / `--clean-old`) uninstalls the old install and backs up + removes leftovers of other 30HX tools |
+| Stress / power / link (additional) | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
 
 ## Important notes
 
@@ -59,11 +92,10 @@ Full usage, GUI options, command table, Check-And-Fix, limitations and troublesh
 
 | Document | Content |
 |---|---|
-| [`docs/USAGE.en.md`](docs/USAGE.en.md) / [`docs/USAGE.md`](docs/USAGE.md) | **Usage**: requirements, GUI options, commands, Check-And-Fix, emergency restore, limitations, troubleshooting (EN / 中文) |
-| [`docs/NOFLR.md`](docs/NOFLR.md) | NOFLR handoff approach and differences from the 40HX scheme |
-| [`docs/FINDINGS.md`](docs/FINDINGS.md) | Experiment log and evidence |
-| [`efi/README.md`](efi/README.md) · [`vbios/README.md`](vbios/README.md) | EFI build / two-stage Gen3; VBIOS patcher |
-| [`scripts/README.md`](scripts/README.md) | Script reference (install, uninstall, Check-And-Fix, stress, power, link) |
+| [`efi/README.md`](efi/README.md) · [`vbios/README.md`](vbios/README.md) | **Core code**: EFI patch / build / two-stage Gen3; VBIOS override generator |
+| [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md) | NOFLR handoff approach and differences from the 40HX scheme; experiment log and evidence |
+| [`docs/USAGE.en.md`](docs/USAGE.en.md) / [`docs/USAGE.md`](docs/USAGE.md) | **Additional tools usage**: requirements, GUI options, commands, Check-And-Fix, emergency restore, limitations, troubleshooting (EN / 中文) |
+| [`scripts/README.md`](scripts/README.md) | Script reference (install, uninstall, Check-And-Fix, stress, power, link, clean old) |
 | [`tools/oneclick/README.md`](tools/oneclick/README.md) | GUI installer behaviour, command line, build |
 | [`tools/gen3set/README.md`](tools/gen3set/README.md) · [`tools/vbiosgrab/README.md`](tools/vbiosgrab/README.md) | Gen3 link setter; in-Windows VBIOS capture |
 | [`CHANGELOG.md`](CHANGELOG.md) · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Changelog; third-party components and licenses |

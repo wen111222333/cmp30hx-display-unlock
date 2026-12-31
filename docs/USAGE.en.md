@@ -1,6 +1,6 @@
 # Usage (30HX Unlock Tool)
 
-English companion of [`README.en.md`](../README.en.md); detailed Chinese version: [`USAGE.md`](USAGE.md). Main work / principles: [`NOFLR.md`](NOFLR.md), [`FINDINGS.md`](FINDINGS.md).
+This repository primarily publishes the **DP / DVI display output unlock code** (EFI patch: [`efi/README.md`](../efi/README.md); VBIOS override generator: [`vbios/README.md`](../vbios/README.md)); `CMP30HX-Setup.exe` (GUI "30HX 解锁工具") is an additional one-click install / management tool. This document is the detailed guide for the additional tools and scripts; detailed Chinese version: [`USAGE.md`](USAGE.md). Main work / principles: [`NOFLR.md`](NOFLR.md), [`FINDINGS.md`](FINDINGS.md).
 
 ## 1. Requirements
 

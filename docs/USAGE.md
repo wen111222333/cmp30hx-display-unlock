@@ -1,6 +1,6 @@
 # 使用说明（30HX 解锁工具）
 
-本文是 [`README.md`](../README.md) 的详细版：环境要求、界面选项、常用命令、Check-And-Fix、救急恢复、已知限制与排错（English: [`USAGE.en.md`](USAGE.en.md)）。主要工作与原理见 [`NOFLR.md`](NOFLR.md)、[`FINDINGS.md`](FINDINGS.md)。
+本仓库核心发布的是 **DP / DVI 显示输出解锁代码**（EFI 补丁见 [`efi/README.md`](../efi/README.md)，VBIOS 覆盖生成器见 [`vbios/README.md`](../vbios/README.md)）；`CMP30HX-Setup.exe`（「30HX 解锁工具」GUI）是附加的一键安装 / 管理工具。本文是附加工具与脚本的详细说明：环境要求、界面选项、常用命令、Check-And-Fix、救急恢复、清理旧版、已知限制与排错（English: [`USAGE.en.md`](USAGE.en.md)）。主要工作与原理见 [`NOFLR.md`](NOFLR.md)、[`FINDINGS.md`](FINDINGS.md)。
 
 ## 1. 环境要求
 
