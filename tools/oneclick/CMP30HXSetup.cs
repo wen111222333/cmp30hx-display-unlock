@@ -112,12 +112,6 @@ static class Program
             if (cr == null) { Console.Error.WriteLine("collect_reports.ps1 not found"); return 1; }
             return RunPsCommand("& '" + cr.Replace("'", "''") + "'");
         }
-        if (mode == "--clean-old")
-        {
-            string co = FindCliFile("scripts/clean_old_tools.ps1", "clean_old_tools.ps1");
-            if (co == null) { Console.Error.WriteLine("clean_old_tools.ps1 not found"); return 1; }
-            return RunPsCommand("& '" + co.Replace("'", "''") + "'");
-        }
         return 1;
     }
 
@@ -128,7 +122,7 @@ static class Program
         {
             foreach (string a in args)
             {
-                if (a == "--status" || a == "--self-test" || a == "--collect" || a == "--clean-old")
+                if (a == "--status" || a == "--self-test" || a == "--collect")
                 {
                     Environment.ExitCode = RunCli(a);
                     return;
@@ -157,7 +151,6 @@ class MainForm : Form
     Button btnGen2;
     Button btnCollect;
     Button btnEmergency;
-    Button btnCleanOld;
     TextBox infoBox;
     CheckBox chkPower;
     CheckBox chkTpc;
@@ -189,7 +182,7 @@ class MainForm : Form
     bool autoResumed;
     int exitCode = -1;
     const string ReleaseTag = "v1.0.8";
-    const string GuiVersion = "v1.2.0";
+    const string GuiVersion = "v1.1.0";
     StreamWriter logWriter;
     string opMode = "install";
 
@@ -431,10 +424,6 @@ class MainForm : Form
         btnEmergency.Font = new Font("Microsoft YaHei UI", 8.5f);
         btnEmergency.Click += delegate { StartEmergencyRestore(); };
         Controls.Add(btnEmergency);
-        btnCleanOld = MakeFlatButton("清理旧版", 82, 32, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
-        btnCleanOld.Font = new Font("Microsoft YaHei UI", 8.5f);
-        btnCleanOld.Click += delegate { StartCleanOld(); };
-        Controls.Add(btnCleanOld);
         btnGen3 = MakeUtil("切 Gen3", 68); btnGen3.Click += delegate { SwitchGen(3); }; Controls.Add(btnGen3);
         btnGen2 = MakeUtil("切 Gen2", 68); btnGen2.Click += delegate { SwitchGen(2); }; Controls.Add(btnGen2);
 
@@ -466,7 +455,6 @@ class MainForm : Form
         tip.SetToolTip(btnCheckFix, "运行 Check-And-Fix：自动修复 + 生成桌面诊断报告");
         tip.SetToolTip(btnCollect, "把桌面报告与日志打包成桌面 CMP30HX-报告包-*.zip");
         tip.SetToolTip(btnEmergency, "救急恢复：不依赖 EFI / 驱动 / Python 的应急回滚（WinRE 也可用）");
-        tip.SetToolTip(btnCleanOld, "清理旧版 / 其它 30HX 工具残留：卸载旧安装 + 备份并清理 rommel / CMP30HXUnlocker / Gen2 等残留");
         tip.SetToolTip(btnGen3, "把 PCIe 目标设为 Gen3（失败自动回退 Gen2）");
         tip.SetToolTip(btnGen2, "把 PCIe 目标设为 Gen2（从 Gen3 降级需重启生效）");
         tip.SetToolTip(btnAbout, "关于 / 版本 / 帮助");
@@ -569,7 +557,7 @@ class MainForm : Form
             "要点：\r\n" +
             "• 不刷写 VBIOS / 熔丝、不改驱动文件；显示解锁需要修改版（魔改）驱动（建议 RainCandy 621.72，其它修改版也可以），官方原签驱动未跑通。\r\n" +
             "• 开核 / ReBAR / 自签 EFI / EFI Gen3 阶段 / Gen3 稳定性收在“高级选项”里，默认使用推荐配置。\r\n" +
-            "• 命令行：CMP30HX-Setup.exe --status | --self-test | --collect | --clean-old | --uninstall [--yes] | --resume\r\n" +
+            "• 命令行：CMP30HX-Setup.exe --status | --self-test | --collect | --uninstall [--yes] | --resume\r\n" +
             "• 救急恢复：窗口“救急恢复”按钮，或根目录 Emergency-Restore.cmd（WinRE 可用）。\r\n" +
             "• 文档：README.md / README.en.md / docs/NOFLR.md / CHANGELOG.md\r\n\r\n" +
             "GPL-2.0；第三方组件见 THIRD_PARTY_NOTICES.md。转载或二次打包请注明来源。";
@@ -639,7 +627,7 @@ class MainForm : Form
         logBox.Location = new Point(20, logY);
         logBox.Size = new Size(W - 40, logH);
         int x = 20;
-        foreach (Button b in new Button[] { btnRefresh, btnBench, btnCheckFix, btnCollect, btnEmergency, btnCleanOld, btnGen3, btnGen2 })
+        foreach (Button b in new Button[] { btnRefresh, btnBench, btnCheckFix, btnCollect, btnEmergency, btnGen3, btnGen2 })
         {
             if (b == null) continue;
             b.Location = new Point(x, utilY);
@@ -884,7 +872,6 @@ class MainForm : Form
         btnGen2.Enabled = false;
         btnCollect.Enabled = false;
         btnEmergency.Enabled = false;
-        btnCleanOld.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
         btnOpenLog.Visible = false;
@@ -949,7 +936,6 @@ class MainForm : Form
         btnGen2.Enabled = false;
         btnCollect.Enabled = false;
         btnEmergency.Enabled = false;
-        btnCleanOld.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
         btnOpenLog.Visible = false;
@@ -1083,24 +1069,6 @@ class MainForm : Form
         StartUtility("emergency", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "'", "正在救急恢复（移除 EFI/任务/启动项并还原注册表与省电设置）...");
     }
 
-    void StartCleanOld()
-    {
-        if (running) return;
-        string sp = FindInstalledOrRepo(@"scripts\clean_old_tools.ps1", "clean_old_tools.ps1");
-        if (sp == null) { MessageBox.Show(this, "找不到 clean_old_tools.ps1（请先安装，或把安装器放在仓库根目录）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-        DialogResult r = MessageBox.Show(this,
-            "清理旧版 / 其它 30HX 工具残留将：\r\n\r\n" +
-            "  • 卸载本工具当前/旧版安装（EFI、启动项、计划任务、注册表 profile，恢复省电/功率设置）\r\n" +
-            "  • 备份并移除其它 30HX 解锁工具的计划任务（rommel / CMP30HXUnlocker / Gen2 AIO / Asus UnlockTool 等）\r\n" +
-            "  • 备份并移除残留固件启动项和 ESP 目录（\\EFI\\30HX、\\EFI\\40HX、\\EFI\\CMP30HX* 等）\r\n" +
-            "  • 备份并移走其它工具在 C:\\ProgramData 下的目录（如 CMP30HXUnlocker）\r\n" +
-            "  • 纠正旧 Gen2 残留的 RMPcieLinkSpeed=0x80000009 → 5\r\n\r\n" +
-            "移除前会先备份到 C:\\ProgramData\\cmp-display\\work\\backup\\old-tools-*；VBIOS 备份保留。\r\n清理后需要重新安装本工具。继续？",
-            "清理旧版 / 其它工具残留", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-        if (r != DialogResult.Yes) return;
-        StartUtility("cleanold", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "'", "正在清理旧版与其它工具残留（先备份再移除）...");
-    }
-
     void StartUtility(string mode, string psCmd, string statusText)
     {
         if (running) return;
@@ -1118,7 +1086,6 @@ class MainForm : Form
         btnGen2.Enabled = false;
         btnCollect.Enabled = false;
         btnEmergency.Enabled = false;
-        btnCleanOld.Enabled = false;
         SetProgMarquee();
         statusLabel.Text = statusText;
         statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
@@ -1173,8 +1140,7 @@ class MainForm : Form
         btnGen2.Enabled = true;
         btnCollect.Enabled = true;
         btnEmergency.Enabled = true;
-        btnCleanOld.Enabled = true;
-        if (opMode == "bench" || opMode == "checkfix" || opMode == "gen2" || opMode == "gen3" || opMode == "collect" || opMode == "emergency" || opMode == "cleanold")
+        if (opMode == "bench" || opMode == "checkfix" || opMode == "gen2" || opMode == "gen3" || opMode == "collect" || opMode == "emergency")
         {
             if (exitCode == 0) SetProgDeterminate(100); else HideProg();
             if (opMode == "emergency" && exitCode == 0)
@@ -1202,7 +1168,6 @@ class MainForm : Form
                 else if (opMode == "checkfix") { statusLabel.Text = "检查与修复完成：报告已生成到桌面（CMP30HX-检查与修复-*.txt / 诊断报告-*.txt）。"; }
                 else if (opMode == "gen2") { statusLabel.Text = "已切换 PCIe 目标到 Gen2（从 Gen3 降级需重启生效）。"; }
                 else if (opMode == "collect") { statusLabel.Text = "报告包已生成到桌面（CMP30HX-报告包-*.zip），发给作者即可。"; }
-                else if (opMode == "cleanold") { statusLabel.Text = "清理完成：旧版安装与其它工具残留已清理（备份在 work\\backup\\old-tools-*），现在可以重新安装。"; }
                 else { statusLabel.Text = "已切换 PCIe 目标到 Gen3（失败自动回退 Gen2）。"; }
                 statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
             }

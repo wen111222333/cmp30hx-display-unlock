@@ -16,9 +16,9 @@
 | ReBAR 8 GiB（可选，默认关，实验性） | 需要 BIOS Above 4G Decoding + 空闲 8 GiB MMIO，否则 EFI 跳过；本机未验证生效 |
 | 视频引擎 | EFI 熔丝阶段清 NVDEC / NVENC / VIDEO 禁用影子（仅检查用户态 DLL，无硬件编解码实测） |
 | Secure Boot 自签（可选，高级） | 自签 ESP 上的 EFI 并导出 `CMP30HX-SB.cer`，需手动把证书加入 BIOS db |
-| 安装器（GUI v1.2.0「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、清理旧版 / 其它工具残留、命令行模式 |
+| 安装器（GUI v1.1.0「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、命令行模式 |
 | 检查与修复 | `Check-And-Fix.cmd`：自动修复常见问题 + 桌面诊断报告（EFI 日志、驱动、WHEA/PCIe 事件、跑分、自动判读） |
-| 收集报告 / 救急恢复 / 清理旧版 | 一键打包报告与日志；`Emergency-Restore.cmd` 不依赖 EFI / 驱动 / Python（WinRE 可用）；清理旧版（GUI「清理旧版」/ `Clean-Old.cmd` / `--clean-old`）卸载旧安装并备份清理其它 30HX 工具残留 |
+| 收集报告 / 救急恢复 | 一键打包报告与日志；`Emergency-Restore.cmd` 不依赖 EFI / 驱动 / Python（WinRE 可用） |
 | 烤机 / 功耗 / 链路 | `bench_gpu.py --stress N [--json]`；`power_mode.ps1 -Limit 125\|145`；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |
 
 ## 主要工作与创新
@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 - 显示解锁端到端仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33 上完整实测；**七彩虹 30HX（`90.16.58.00.27`）的 VBIOS 补丁已用其实卡导出的原厂 ROM 验证**（布局相同，77 处编辑、0 warning，输出 hash 与实机生成的文件一致），但该机当时未接显示器 / EDID，DP 点亮与其它品牌 / 主板 / 驱动组合仍需自行验证。
 - EFI Gen3 的 Retrain 位轮询在本机 `retrain=false`，**实际链路训练由 Windows 任务完成**（约 7–9 秒）；RM 只报 Gen1/Gen2 的板子（X99）效果未实测；ReBAR 8 GiB 生效、Secure Boot 开启 + 自签、硬件编解码、DVI 均未实测。
-- 不要同时混装其它 30HX 解锁工具（rommel v1.1、Asus v2.3、`CMP30HXmodtoGEN2` 等）；装过旧版或其它工具时，先点 GUI「清理旧版」（或运行 `Clean-Old.cmd`）清理残留再全新安装 / 重装；证据不足的结论已标为“可能”。
+- 不要同时混装其它 30HX 解锁工具（rommel v1.1、Asus v2.3、`CMP30HXmodtoGEN2` 等）；证据不足的结论已标为“可能”。
 
 完整使用说明、GUI / 命令表、Check-And-Fix、已知限制与排错：[`docs/USAGE.md`](docs/USAGE.md)
 

@@ -3,6 +3,6 @@ contact_links:
   - name: 下载最新版
     url: https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest
     about: 请先在这里下载最新包再反馈问题
-  - name: 使用说明 / 已知限制
-    url: https://github.com/wen111222333/cmp30hx-display-unlock/blob/main/docs/USAGE.md
-    about: 安装步骤、VBIOS 适配、清理旧版、闪屏、Gen3 与已知限制先看使用说明
+  - name: 使用说明 / 常见问题
+    url: https://github.com/wen111222333/cmp30hx-display-unlock#-常见问题
+    about: 安装步骤、VBIOS 适配、闪屏与 Gen3 问题先看 README
