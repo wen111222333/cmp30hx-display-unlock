@@ -63,6 +63,7 @@ class MainForm : Form
     bool autoRestore;
     bool skipConfirm;
     bool startNoTpc;
+    bool autoResumed;
     int exitCode = -1;
     StreamWriter logWriter;
 
@@ -82,6 +83,7 @@ class MainForm : Form
                 if (a == "--uninstall" || a == "--restore") autoRestore = true;
                 else if (a == "--yes") skipConfirm = true;
                 else if (a == "--no-tpc") startNoTpc = true;
+                else if (a == "--resume") autoResumed = true;
                 else if (File.Exists(a)) vbios = a;
             }
         }
@@ -277,6 +279,19 @@ class MainForm : Form
         {
             vbios = AutoFindVbios();
             if (vbios != null) AppendLog("自动找到原厂 VBIOS: " + vbios);
+        }
+        // 开核提醒：勾选“开核”时安装前确认一次（--no-tpc 不勾选、--resume 续装、--yes 跳过不弹）。
+        if (chkTpc.Checked && !skipConfirm && !autoResumed)
+        {
+            DialogResult tpc = MessageBox.Show(this,
+                "你勾选了“开核：同时解锁 TPC/SM”。\r\n\r\n" +
+                "• 会把显卡从原厂 22 个 SM 解锁到 24 个 SM（多 2 个）；\r\n" +
+                "• 可能带来：功耗/温度升高、跑分反而变低、个别卡不稳定或花屏；\r\n" +
+                "• 不想开核请点“否”，本次会按原厂 22 SM 安装；\r\n" +
+                "• 装好后随时可以重新运行本安装器改选。\r\n\r\n" +
+                "确认开启开核并继续安装？",
+                "开核提醒", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (tpc != DialogResult.Yes) chkTpc.Checked = false;
         }
         bool autoDump = (vbios == null || !File.Exists(vbios));
 
