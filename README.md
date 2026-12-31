@@ -94,6 +94,35 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 # 注册开机任务 CMP30HX-MaxPerf（nvidia-smi -lgc 1500,2100）；-Disable 撤销
 ```
 
+## 检查与修复工具
+
+两个工具都在压缩包根目录，双击 `.cmd` 会自动申请管理员权限；都会在桌面留下日志，报告里的用户名会自动脱敏。
+
+### 检查（只读）：`Collect-Report.cmd`
+
+不修改任何设置，约 10~20 秒，在桌面生成 `CMP30HX-诊断报告-日期.txt`（并备份到 `C:\ProgramData\cmp-display\work\report-*.txt`）。内容包括：
+
+- 系统 / UEFI 或 Legacy 启动 / Secure Boot / `powercfg /a`；
+- 显示设备、`nvidia-smi` 及其关键字段（GSP Firmware Version、Display Active）；
+- GPU 显示类注册表键：`vbios` 长度与 SHA-256、全部 RM 键、残留旧键、高危键；
+- 已安装文件哈希；ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行（临时挂载 ESP，读完立即卸载）；
+- `bcdedit` 固件启动项、`CMP30HX-*` 计划任务状态、`gen3-set.log` / `display-autostart.log` / `verify-last.txt` / 最新安装日志；
+- 自动跑一次 `verify_display.ps1`；
+- 自动判读：Secure Boot 是否开启、最新 EFI 日志时间 vs 本次开机时间（EFI 是否运行过）、GSP 是否 N/A、Display Active、是否有高危键。
+
+### 修复：`Check-And-Fix.cmd`
+
+先检查，再自动修复 Windows 内能安全处理的问题（日志在桌面 `CMP30HX-检查与修复-日期.txt`，最后自动生成一份新的诊断报告；`-NoReport` 可跳过）：
+
+- 释放残留的 ESP 盘符（`Q:/R:/S:/T:/W:/V:/U:` 中指向 EFI 分区的盘符）；
+- 补写缺失或内容不对的 `\EFI\40HX\TPC.CFG=0`；
+- 补齐 / 纠正 GPU 显示 profile 的 17 个注册表键，重写不一致的 `vbios` 覆盖，移除残留旧键与高危键；
+- 重新注册 / 启用 `CMP30HX-DisplayBootNext`、`CMP30HX-Gen3Speed`；
+- 禁用冲突的第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等，不动本仓库的四个任务）；
+- 重新跑 `display_bootnext_arm.py` 布防 `BootNext`，并立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20` 尝试拉起 Gen3。
+
+只能在 Windows 外处理的会被列为“需人工”：Secure Boot 开启（去 BIOS 关闭）、Legacy/CSM 启动（改纯 UEFI）、主板不执行 `BootNext`（启动菜单手动选 `CMP30HX NOFLR Display` 验证 / BIOS 置顶启动项）、ESP 没有 `BOOTX64.EFI` 或安装文件缺失（重跑安装器）、EFI 日志缺 `HANDOFF_READY`。工具不刷写 SPI / 熔丝、不改 `BootOrder`、不动驱动文件。
+
 ## 兼容性与已知限制
 
 - 仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ 驱动 `621.72` + 微星 H81 上完整实测；其它品牌、板型、驱动、VBIOS 需自行验证。
