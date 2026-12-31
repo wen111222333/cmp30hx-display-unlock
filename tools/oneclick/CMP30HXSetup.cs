@@ -54,6 +54,13 @@ class MainForm : Form
     Button btnLater;
     Button btnOpenLog;
     Button btnRestore;
+    Button btnRefresh;
+    Button btnBench;
+    Button btnCheckFix;
+    Button btnGen3;
+    Button btnGen2;
+    TextBox infoBox;
+    CheckBox chkPower;
     CheckBox chkTpc;
     CheckBox chkRebar;
     CheckBox chkSign;
@@ -70,9 +77,11 @@ class MainForm : Form
     bool startRebar;
     bool startSign;
     bool startEfiGen3 = true;
+    bool startPowerTweaks = true;
     bool autoResumed;
     int exitCode = -1;
     StreamWriter logWriter;
+    string opMode = "install";
 
     public MainForm(string[] args)
     {
@@ -104,21 +113,23 @@ class MainForm : Form
                 else if (a == "--sign-efi") startSign = true;
                 else if (a == "--no-efi-gen3") startEfiGen3 = false;
                 else if (a == "--efi-gen3") startEfiGen3 = true;
+                else if (a == "--power-tweaks") startPowerTweaks = true;
+                else if (a == "--no-power-tweaks") startPowerTweaks = false;
                 else if (a == "--resume") autoResumed = true;
                 else if (File.Exists(a)) vbios = a;
             }
         }
 
         Text = "CMP 30HX 显示解锁 一键安装 / 恢复";
-        ClientSize = new Size(820, 560);
+        ClientSize = new Size(960, 660);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(700, 460);
+        MinimumSize = new Size(880, 600);
         BackColor = Color.White;
         Font = new Font("Microsoft YaHei UI", 9.5f);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.4";
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.5";
         title.Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold);
         title.AutoSize = true;
         title.Location = new Point(18, 10);
@@ -130,8 +141,8 @@ class MainForm : Form
         chkTpc = new CheckBox();
         chkTpc.Text = "开核：同时解锁 TPC/SM";
         chkTpc.AutoSize = false;
-        chkTpc.Size = new Size(240, 24);
-        chkTpc.Location = new Point(560, 4);
+        chkTpc.Size = new Size(260, 24);
+        chkTpc.Location = new Point(680, 4);
         chkTpc.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         chkTpc.Font = new Font("Microsoft YaHei UI", 9f);
         chkTpc.Checked = startTpc;
@@ -142,8 +153,8 @@ class MainForm : Form
         chkRebar = new CheckBox();
         chkRebar.Text = "ReBAR：8 GiB（实验性）";
         chkRebar.AutoSize = false;
-        chkRebar.Size = new Size(240, 24);
-        chkRebar.Location = new Point(560, 28);
+        chkRebar.Size = new Size(260, 24);
+        chkRebar.Location = new Point(680, 28);
         chkRebar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         chkRebar.Font = new Font("Microsoft YaHei UI", 9f);
         chkRebar.Checked = startRebar;
@@ -156,8 +167,8 @@ class MainForm : Form
         chkSign = new CheckBox();
         chkSign.Text = "Secure Boot：自签 EFI（高级）";
         chkSign.AutoSize = false;
-        chkSign.Size = new Size(240, 24);
-        chkSign.Location = new Point(560, 52);
+        chkSign.Size = new Size(260, 24);
+        chkSign.Location = new Point(680, 52);
         chkSign.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         chkSign.Font = new Font("Microsoft YaHei UI", 9f);
         chkSign.Checked = startSign;
@@ -167,27 +178,52 @@ class MainForm : Form
         chkEfiGen3 = new CheckBox();
         chkEfiGen3.Text = "EFI Gen3 阶段（推荐）";
         chkEfiGen3.AutoSize = false;
-        chkEfiGen3.Size = new Size(240, 24);
-        chkEfiGen3.Location = new Point(560, 76);
+        chkEfiGen3.Size = new Size(260, 24);
+        chkEfiGen3.Location = new Point(680, 76);
         chkEfiGen3.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         chkEfiGen3.Font = new Font("Microsoft YaHei UI", 9f);
         chkEfiGen3.Checked = startEfiGen3;
         Controls.Add(chkEfiGen3);
 
+        // Gen3 stability tweaks (default ON): installer disables Fast Startup and
+        // PCIe ASPM (originals saved to power-before-unlock.json; uninstall restores).
+        chkPower = new CheckBox();
+        chkPower.Text = "Gen3 稳定性：关快速启动 + ASPM";
+        chkPower.AutoSize = false;
+        chkPower.Size = new Size(260, 24);
+        chkPower.Location = new Point(680, 100);
+        chkPower.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkPower.Font = new Font("Microsoft YaHei UI", 9f);
+        chkPower.Checked = startPowerTweaks;
+        Controls.Add(chkPower);
+
         Label sub = new Label();
         sub.Text = "不改 BIOS、不写熔丝。自动找/抓 VBIOS 并安装；装好后可随时点右下角“恢复原状”还原（保留 VBIOS 备份）。";
         sub.AutoSize = true;
         sub.ForeColor = Color.DimGray;
-        sub.Location = new Point(20, 104);
+        sub.Location = new Point(20, 132);
         Controls.Add(sub);
 
         statusLabel = new Label();
         statusLabel.Text = "准备中...";
         statusLabel.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
         statusLabel.AutoSize = true;
-        statusLabel.Location = new Point(20, 126);
+        statusLabel.Location = new Point(20, 152);
         statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
         Controls.Add(statusLabel);
+
+        infoBox = new TextBox();
+        infoBox.Multiline = true;
+        infoBox.ReadOnly = true;
+        infoBox.ScrollBars = ScrollBars.Both;
+        infoBox.WordWrap = false;
+        infoBox.Font = new Font("Microsoft YaHei UI", 9f);
+        infoBox.BackColor = Color.FromArgb(244, 248, 255);
+        infoBox.Location = new Point(20, 178);
+        infoBox.Size = new Size(920, 88);
+        infoBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        infoBox.Text = "正在读取当前状态...";
+        Controls.Add(infoBox);
 
         logBox = new TextBox();
         logBox.Multiline = true;
@@ -196,23 +232,23 @@ class MainForm : Form
         logBox.WordWrap = false;
         logBox.Font = new Font("Consolas", 9f);
         logBox.BackColor = Color.FromArgb(250, 250, 250);
-        logBox.Location = new Point(20, 148);
-        logBox.Size = new Size(780, 340);
+        logBox.Location = new Point(20, 278);
+        logBox.Size = new Size(920, 292);
         logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(logBox);
 
         btnInstall = new Button();
         btnInstall.Text = "开始安装";
-        btnInstall.Size = new Size(130, 38);
-        btnInstall.Location = new Point(20, 504);
+        btnInstall.Size = new Size(116, 38);
+        btnInstall.Location = new Point(20, 582);
         btnInstall.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnInstall.Click += delegate { StartFlow(); };
         Controls.Add(btnInstall);
 
         btnReboot = new Button();
         btnReboot.Text = "立即重启";
-        btnReboot.Size = new Size(130, 38);
-        btnReboot.Location = new Point(20, 504);
+        btnReboot.Size = new Size(116, 38);
+        btnReboot.Location = new Point(20, 582);
         btnReboot.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnReboot.Visible = false;
         btnReboot.Click += OnReboot;
@@ -220,8 +256,8 @@ class MainForm : Form
 
         btnLater = new Button();
         btnLater.Text = "稍后重启";
-        btnLater.Size = new Size(110, 38);
-        btnLater.Location = new Point(160, 504);
+        btnLater.Size = new Size(88, 38);
+        btnLater.Location = new Point(144, 582);
         btnLater.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnLater.Visible = false;
         btnLater.Click += delegate { Close(); };
@@ -229,8 +265,8 @@ class MainForm : Form
 
         btnOpenLog = new Button();
         btnOpenLog.Text = "打开日志文件";
-        btnOpenLog.Size = new Size(130, 38);
-        btnOpenLog.Location = new Point(280, 504);
+        btnOpenLog.Size = new Size(96, 38);
+        btnOpenLog.Location = new Point(240, 582);
         btnOpenLog.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnOpenLog.Visible = false;
         btnOpenLog.Click += delegate
@@ -241,11 +277,51 @@ class MainForm : Form
 
         btnRestore = new Button();
         btnRestore.Text = "恢复原状（卸载）";
-        btnRestore.Size = new Size(150, 38);
-        btnRestore.Location = new Point(650, 504);
+        btnRestore.Size = new Size(132, 38);
+        btnRestore.Location = new Point(808, 582);
         btnRestore.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         btnRestore.Click += delegate { StartRestore(); };
         Controls.Add(btnRestore);
+
+        btnRefresh = new Button();
+        btnRefresh.Text = "刷新状态";
+        btnRefresh.Size = new Size(80, 38);
+        btnRefresh.Location = new Point(344, 582);
+        btnRefresh.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnRefresh.Click += delegate { RefreshStatus(); };
+        Controls.Add(btnRefresh);
+
+        btnBench = new Button();
+        btnBench.Text = "跑分/自检";
+        btnBench.Size = new Size(92, 38);
+        btnBench.Location = new Point(432, 582);
+        btnBench.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnBench.Click += delegate { StartBench(); };
+        Controls.Add(btnBench);
+
+        btnCheckFix = new Button();
+        btnCheckFix.Text = "检查与修复";
+        btnCheckFix.Size = new Size(98, 38);
+        btnCheckFix.Location = new Point(532, 582);
+        btnCheckFix.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnCheckFix.Click += delegate { StartCheckFix(); };
+        Controls.Add(btnCheckFix);
+
+        btnGen3 = new Button();
+        btnGen3.Text = "切 Gen3";
+        btnGen3.Size = new Size(68, 38);
+        btnGen3.Location = new Point(638, 582);
+        btnGen3.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnGen3.Click += delegate { SwitchGen(3); };
+        Controls.Add(btnGen3);
+
+        btnGen2 = new Button();
+        btnGen2.Text = "切 Gen2";
+        btnGen2.Size = new Size(68, 38);
+        btnGen2.Location = new Point(714, 582);
+        btnGen2.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnGen2.Click += delegate { SwitchGen(2); };
+        Controls.Add(btnGen2);
 
         // Do not start installing just because the window opened: users who only
         // want to restore an existing install must be able to click 恢复原状 first
@@ -253,6 +329,7 @@ class MainForm : Form
         // --resume (after the VBIOS dump reboot) or a dropped/passed .rom file.
         Shown += delegate
         {
+            RefreshStatus();
             if (autoRestore) StartRestore();
             else if (autoResumed || vbios != null) StartFlow();
             else
@@ -417,6 +494,7 @@ class MainForm : Form
         AppendLog("ReBAR 8 GiB (实验性): " + (chkRebar.Checked ? "ON（需要 BIOS Above 4G Decoding + 8 GiB 对齐 MMIO）" : "OFF（默认）"));
         AppendLog("Secure Boot 自签 EFI: " + (chkSign.Checked ? "ON（装好后需把 CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)）" : "OFF（默认，EFI 未签名，Secure Boot 需关闭）"));
         AppendLog("EFI Gen3 阶段: " + (chkEfiGen3.Checked ? "ON（BOOTX64.EFI = Gen3 阶段 -> DISPLAY.EFI = 显示阶段 -> Windows）" : "OFF（只用 Windows 任务设 Gen3）"));
+        AppendLog("Gen3 稳定性: " + (chkPower.Checked ? "ON（关闭快速启动 + PCIe ASPM；原值保存到 power-before-unlock.json，卸载时恢复）" : "OFF（不改快速启动 / PCIe ASPM）"));
         AppendLog("日志 : " + logFile);
         AppendLog("");
 
@@ -424,19 +502,20 @@ class MainForm : Form
         string rebarArg = chkRebar.Checked ? " -Rebar" : " -NoRebar";
         string signArg = chkSign.Checked ? " -SignEfi" : " -NoSignEfi";
         string efiGen3Arg = chkEfiGen3.Checked ? "" : " -NoEfiGen3";
+        string powerArg = chkPower.Checked ? "" : " -NoPowerTweaks";
         string extraArgs;
         if (autoDump)
         {
             // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
             // registers a one-shot AtLogon task that relaunches this exe with --resume.
             // Carry the 开核 choice over to the resumed run with --no-tpc.
-            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3");
+            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3") + (chkPower.Checked ? " --power-tweaks" : " --no-power-tweaks");
             extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") +
-                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + signArg + efiGen3Arg;
+                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + signArg + efiGen3Arg + powerArg;
         }
         else
         {
-            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + signArg + efiGen3Arg;
+            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + signArg + efiGen3Arg + powerArg;
         }
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" +
                        builder.Replace("'", "''") + "'" + extraArgs;
@@ -444,10 +523,15 @@ class MainForm : Form
         restoring = false;
         btnInstall.Enabled = false;
         btnRestore.Enabled = false;
+        btnRefresh.Enabled = false;
+        btnBench.Enabled = false;
+        btnCheckFix.Enabled = false;
+        btnGen3.Enabled = false;
+        btnGen2.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
         btnOpenLog.Visible = false;
-        StartProcess(psCmd);
+        StartProcess(psCmd, "install");
     }
 
     string FindScript(string rel)
@@ -500,6 +584,11 @@ class MainForm : Form
         restoring = true;
         btnInstall.Enabled = false;
         btnRestore.Enabled = false;
+        btnRefresh.Enabled = false;
+        btnBench.Enabled = false;
+        btnCheckFix.Enabled = false;
+        btnGen3.Enabled = false;
+        btnGen2.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
         btnOpenLog.Visible = false;
@@ -510,11 +599,111 @@ class MainForm : Form
         AppendLog("日志 : " + logFile);
         AppendLog("");
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + script.Replace("'", "''") + "'";
-        StartProcess(psCmd);
+        StartProcess(psCmd, "restore");
     }
 
-    void StartProcess(string psCmd)
+    string FindInstalledOrRepo(string repoRel, string installedName)
     {
+        string p = FindScript(repoRel);
+        if (p != null) return p;
+        p = Path.Combine(@"C:\ProgramData\cmp-display", installedName);
+        if (File.Exists(p)) return p;
+        return null;
+    }
+
+    void RefreshStatus()
+    {
+        try
+        {
+            string sp = FindInstalledOrRepo(@"scripts\status_summary.ps1", "status_summary.ps1");
+            if (sp == null) { infoBox.Text = "状态读取: 找不到 status_summary.ps1（请先安装，或把 CMP30HX-Setup.exe 放在仓库根目录）。"; return; }
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = "powershell.exe";
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "'\"";
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            using (Process p = Process.Start(psi))
+            {
+                string o = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(15000);
+                if (string.IsNullOrEmpty(o) || o.Trim().Length == 0) o = "状态读取: 没有输出（脚本执行失败）。";
+                infoBox.Text = o.Trim();
+            }
+        }
+        catch (Exception ex)
+        {
+            infoBox.Text = "状态读取失败: " + ex.Message;
+        }
+    }
+
+    void StartBench()
+    {
+        if (running) return;
+        string bench = FindInstalledOrRepo(@"scripts\bench_gpu.py", "bench_gpu.py");
+        if (bench == null) { MessageBox.Show(this, "找不到 bench_gpu.py（请先安装，或把安装器放在仓库根目录）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        string verify = FindInstalledOrRepo(@"scripts\verify_display.ps1", "verify_display.ps1");
+        string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; ";
+        if (verify != null) psCmd += "& '" + verify.Replace("'", "''") + "'; ";
+        psCmd += "$py = 'python'; $pf = 'C:\\ProgramData\\cmp-display\\python-path.txt'; if (Test-Path -LiteralPath $pf) { $x = ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim(); if ($x -and (Test-Path -LiteralPath $x)) { $py = $x } }; & $py '" + bench.Replace("'", "''") + "'";
+        StartUtility("bench", psCmd, "正在跑分 / 自检（verify_display + bench_gpu）...");
+    }
+
+    void StartCheckFix()
+    {
+        if (running) return;
+        string cf = FindInstalledOrRepo(@"scripts\check_and_fix.ps1", "check_and_fix.ps1");
+        if (cf == null) { MessageBox.Show(this, "找不到 check_and_fix.ps1（请先安装，或把安装器放在仓库根目录）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        StartUtility("checkfix", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + cf.Replace("'", "''") + "'", "正在检查与修复（报告会生成到桌面）...");
+    }
+
+    void SwitchGen(int gen)
+    {
+        if (running) return;
+        string sp = FindInstalledOrRepo(@"scripts\set_pcie_gen.ps1", "set_pcie_gen.ps1");
+        if (sp == null) { MessageBox.Show(this, "找不到 set_pcie_gen.ps1（请先安装）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (gen == 2)
+        {
+            DialogResult r = MessageBox.Show(this,
+                "切到 Gen2（PCIe 2.0 x16，约 6 GB/s）会把开机任务目标改成 Gen2；从 Gen3 在线降级需要重启才生效。继续？",
+                "切换到 Gen2", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (r != DialogResult.Yes) return;
+        }
+        StartUtility(gen == 2 ? "gen2" : "gen3",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "' -Gen " + gen,
+            gen == 2 ? "正在切换 PCIe 目标到 Gen2..." : "正在切换 PCIe 目标到 Gen3（失败自动回退 Gen2）...");
+    }
+
+    void StartUtility(string mode, string psCmd, string statusText)
+    {
+        if (running) return;
+        string work = @"C:\ProgramData\cmp-display\work";
+        try { Directory.CreateDirectory(work); } catch { }
+        try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
+        logFile = Path.Combine(work, "setup-gui-" + mode + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+        try { logWriter = new StreamWriter(logFile, false, new UTF8Encoding(false)); } catch { logWriter = null; }
+        btnInstall.Enabled = false;
+        btnRestore.Enabled = false;
+        btnRefresh.Enabled = false;
+        btnBench.Enabled = false;
+        btnCheckFix.Enabled = false;
+        btnGen3.Enabled = false;
+        btnGen2.Enabled = false;
+        statusLabel.Text = statusText;
+        statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
+        AppendLog("");
+        AppendLog("== " + statusText + "  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        AppendLog("日志 : " + logFile);
+        AppendLog("");
+        StartProcess(psCmd, mode);
+    }
+
+    void StartProcess(string psCmd, string mode)
+    {
+        opMode = mode;
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = "powershell.exe";
         psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + psCmd.Replace("\"", "\\\"") + "\"";
@@ -549,6 +738,38 @@ class MainForm : Form
         try { exitCode = proc.ExitCode; } catch { exitCode = -1; }
         btnInstall.Enabled = true;
         btnRestore.Enabled = true;
+        btnRefresh.Enabled = true;
+        btnBench.Enabled = true;
+        btnCheckFix.Enabled = true;
+        btnGen3.Enabled = true;
+        btnGen2.Enabled = true;
+        if (opMode == "bench" || opMode == "checkfix" || opMode == "gen2" || opMode == "gen3")
+        {
+            btnReboot.Visible = false;
+            btnLater.Visible = false;
+            btnInstall.Visible = true;
+            if (exitCode == 0)
+            {
+                if (opMode == "bench") { statusLabel.Text = "跑分 / 自检完成（结果见日志与上方状态）。"; }
+                else if (opMode == "checkfix") { statusLabel.Text = "检查与修复完成：报告已生成到桌面（CMP30HX-检查与修复-*.txt / 诊断报告-*.txt）。"; }
+                else if (opMode == "gen2") { statusLabel.Text = "已切换 PCIe 目标到 Gen2（从 Gen3 降级需重启生效）。"; }
+                else { statusLabel.Text = "已切换 PCIe 目标到 Gen3（失败自动回退 Gen2）。"; }
+                statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+            }
+            else
+            {
+                statusLabel.Text = "操作未完全成功 (exit " + exitCode + ")，请查看日志。";
+                statusLabel.ForeColor = Color.Firebrick;
+            }
+            AppendLog("");
+            AppendLog("========== " + opMode.ToUpperInvariant() + " DONE (exit " + exitCode + ") ==========");
+            btnOpenLog.Visible = true;
+            btnLater.Text = "关闭";
+            btnLater.Visible = true;
+            try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
+            RefreshStatus();
+            return;
+        }
         // 开始安装 takes the same bottom-left slot as 立即重启: hide it whenever
         // 立即重启 is shown, show it again on failure / after restore.
         btnInstall.Visible = !((restoring && exitCode == 0) || (!restoring && (exitCode == 0 || exitCode == 42)));
@@ -617,6 +838,7 @@ class MainForm : Form
             btnLater.Visible = true;
         }
         try { if (logWriter != null) { logWriter.Close(); logWriter = null; } } catch { }
+        RefreshStatus();
     }
 
     void OnReboot(object sender, EventArgs e)

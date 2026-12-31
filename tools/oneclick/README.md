@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.4)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.5)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -40,6 +40,11 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
    post-Gen3 FLR) and chains to `DISPLAY.EFI` (display stage) -> Windows.
    Unticking it passes `-NoEfiGen3` (`GEN3.CFG=0`; Gen3 only via the Windows
    `CMP30HX-Gen3Speed` task). Carried over via `--efi-gen3` / `--no-efi-gen3`.
+3e. **Gen3 稳定性：关快速启动 + ASPM** is **on by default**. It passes
+   `-NoPowerTweaks` when unticked; otherwise the installer disables Fast
+   Startup (`HiberbootEnabled=0`) and PCIe ASPM (AC/DC=0) and saves the
+   originals to `power-before-unlock.json` (restored on uninstall). Carried
+   over via `--power-tweaks` / `--no-power-tweaks`.
 4. Runs `scripts\build_and_install.ps1` with the output streamed into the window
    (and to `C:\ProgramData\cmp-display\work\setup-gui-<timestamp>.log`).
    The installer scripts also disable Fast Startup (`HiberbootEnabled=0`) and
@@ -48,9 +53,25 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Other controls: **恢复原状（卸载）** (bottom right) runs
-`scripts\uninstall_display.ps1` and offers a reboot; **打开日志文件** opens the
-current log.
+Window layout (v1.0.5): a **status panel** at the top (device name/status, driver
+version + Display Attached/Active, `nvlddmkm.sys` signature - NVIDIA vs modified
+- PCIe link via `CMP30HX-Gen3Set.exe --status`, Fast Startup / PCIe ASPM,
+last `verify-last.txt` summary, task states + trigger count), the live log box
+below it, and a bottom button row:
+
+- **开始安装** (bottom left) / **恢复原状（卸载）** (bottom right) as before;
+- **刷新状态** re-runs `scripts\status_summary.ps1` and updates the panel;
+- **跑分/自检** runs `verify_display.ps1` + `bench_gpu.py` (Python from
+  `python-path.txt` or `python`), streaming into the log;
+- **检查与修复** runs `scripts\check_and_fix.ps1` (reports on the Desktop);
+- **切 Gen3** / **切 Gen2** run `scripts\set_pcie_gen.ps1 -Gen 3|2` (Gen2 asks
+  for confirmation; Gen3->Gen2 takes effect after the next reboot);
+- **打开日志文件** opens the current log (install / restore / utility runs each
+  write `work\setup-gui-<mode>-<timestamp>.log`).
+
+Utility buttons are disabled while a run is in progress; on finish the status
+line reports success/failure, the log button appears and the status panel is
+refreshed.
 
 ## Command line
 
@@ -64,6 +85,8 @@ CMP30HX-Setup.exe --sign-efi         sign the ESP EFI with a self-signed cert (s
 CMP30HX-Setup.exe --no-sign-efi      keep the EFI unsigned (default)
 CMP30HX-Setup.exe --efi-gen3         enable the EFI Gen3 stage (default)
 CMP30HX-Setup.exe --no-efi-gen3      disable the EFI Gen3 stage (Windows task only)
+CMP30HX-Setup.exe --power-tweaks     disable Fast Startup + PCIe ASPM on install (default)
+CMP30HX-Setup.exe --no-power-tweaks  leave Fast Startup / PCIe ASPM unchanged
 CMP30HX-Setup.exe --uninstall       start in restore mode (uninstall_display.ps1)
 CMP30HX-Setup.exe --uninstall --yes no confirmation dialog
 CMP30HX-Setup.exe --resume          used by the one-shot CMP30HX-DumpResume task
@@ -72,7 +95,9 @@ CMP30HX-Setup.exe --resume          used by the one-shot CMP30HX-DumpResume task
 ## Requirements (same as the script)
 
 Windows 10/11 with .NET Framework 4.x (built in), internet access, a
-**modified (魔改) driver** for the 30HX installed (tested: RainCandy 621.72
+**modified (魔改) driver** for the 30HX installed (RainCandy 621.72 is only a
+recommendation - fully tested - not a requirement; other modified drivers also
+work; fully tested: RainCandy 621.72
 modified driver, device name `NVIDIA CMP 30HX (RainCandy Technology)`, CPU-RM;
 the official NVIDIA-signed driver was not made to work with the unlock - it may
 fail with Code 43), and a CMP 30HX (`10de:2189`). A VBIOS dump is optional
@@ -91,10 +116,13 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 ```
 
 Change the version string in `CMP30HXSetup.cs` (`title.Text`, currently
-`… v1.0.4`) and `CHANGELOG.md` when releasing. v1.0.4 has four checkboxes:
-开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON) and passes
-`-TpcUnlock`/`-NoTpcUnlock`, `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`,
-`-NoEfiGen3` to `build_and_install.ps1`.
+`… v1.0.5`) and `CHANGELOG.md` when releasing. v1.0.5 has five checkboxes:
+开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
+(关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
+`-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
+to `build_and_install.ps1`; the utility buttons call `status_summary.ps1`,
+`verify_display.ps1` + `bench_gpu.py`, `check_and_fix.ps1` and
+`set_pcie_gen.ps1` from `scripts\` (or `C:\ProgramData\cmp-display\`).
 
 ## Tested
 
@@ -102,5 +130,12 @@ Change the version string in `CMP30HXSetup.cs` (`title.Text`, currently
 fallback, 开核 on/off (`tpc_unlk=1 sms=24` / `tpc_unlk=0 sms=22`), structure
 adaptation from GPU-Z / nvflash / raw dumps, restore (`--uninstall`), and
 `VERIFICATION: PASS`. v1.0.4 (2027-01-01): rebuilt with csc after adding the
-ReBAR, Secure Boot self-sign and EFI Gen3-stage checkboxes; compile-tested only
-(GUI flows not exercised on hardware).
+ReBAR, Secure Boot self-sign and EFI Gen3-stage checkboxes. v1.0.5
+(2027-01-01): rebuilt with csc (31,744 bytes, SHA-256
+`7ed82b3f45df49c604060cb5b07fa49b32d26dab884771d3c900791d28cd0f23`) after adding
+the status panel, 刷新状态 / 跑分·自检 / 检查与修复 / 切 Gen3 / 切 Gen2 buttons and
+the Gen3 稳定性 checkbox; launched elevated on the test machine and the status
+panel was verified to show device, driver+signature, PCIe Gen3 x16, power
+settings, last verification PASS and tasks (4 triggers); the bench command
+(verify_display.ps1 + bench_gpu.py) was verified from the shell; the button
+clicks themselves were not automated in the elevated window.

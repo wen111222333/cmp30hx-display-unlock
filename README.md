@@ -2,7 +2,7 @@
 
 面向 NVIDIA CMP 30HX（TU116，PCI 设备 ID `10de:2189`，6 GiB）的纯软件显示输出解锁项目：点亮 DP / DVI 输出、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核，并提供从安装到还原的一键工具。不刷写 VBIOS、不写熔丝、不改 `nvlddmkm.sys`。
 
-- **一键安装器（Windows）** — `CMP30HX-Setup.exe`：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”、“ReBAR（实验性）”、“Secure Boot 自签（高级）”和“EFI Gen3 阶段（默认开）”可选项和“恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
+- **一键安装器（Windows）** — `CMP30HX-Setup.exe`（GUI v1.0.5）：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”、“ReBAR（实验性）”、“Secure Boot 自签（高级）”、“EFI Gen3 阶段（默认开）”和“Gen3 稳定性：关快速启动 + ASPM（默认开）”选项以及“恢复原状（卸载）”；窗口顶部有**状态面板**（设备、驱动+签名、PCIe 链路、省电设置、最近自检、计划任务），底部有**刷新状态 / 跑分·自检 / 检查与修复 / 切 Gen3 / 切 Gen2** 按钮。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
 - **显示解锁** — 开机前由 EFI（`\EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子；Windows 通过注册表 `vbios` 覆盖补回被矿卡 VBIOS 删空的显示表，驱动点亮 30HX 的 DP 口。EFI 构建见 [`efi/README.md`](efi/README.md)，VBIOS 补丁见 [`vbios/README.md`](vbios/README.md)。
 - **PCIe Gen3** — 开机任务 `CMP30HX-Gen3Speed` 调用 `CMP30HX-Gen3Set.exe`，经 RM `BUS_SET_PCIE_SPEED(3)` 把链路从 Gen1/Gen2 切到 Gen3 x16。见 [`tools/gen3set/README.md`](tools/gen3set/README.md)。
 - **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可能可直接用（未逐一实测）。
@@ -40,7 +40,7 @@
 
 ## 快速开始（Windows）
 
-需要：Windows 10/11 64 位、已安装 **修改版（魔改）NVIDIA 驱动**（实测用 RainCandy 621.72，显示为 `NVIDIA CMP 30HX (RainCandy Technology)`、CPU-RM 模式；**官方原签驱动未跑通本显示解锁，换了可能 Code 43 / 设备 Error**）、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
+需要：Windows 10/11 64 位、已安装 **修改版（魔改）NVIDIA 驱动**（修改版即可，不限定版本或来源；**建议**优先用完整实测通过的 RainCandy 621.72，显示为 `NVIDIA CMP 30HX (RainCandy Technology)`、CPU-RM 模式；其它修改版也可以，行为可能不同；**官方原签驱动未跑通本显示解锁，换了可能 Code 43 / 设备 Error**）、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
 
 1. 从 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载 `cmp30hx-display-unlock.zip`，与附件 `SHA256SUMS.txt` 核对后解压到本地文件夹（不要在压缩包里直接双击）。
 2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”），点左下角 **“开始安装”**。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
@@ -61,6 +61,11 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 - **ReBAR：8 GiB（实验性）**（右上角，默认不勾选）— 勾选后会在安装前弹出“ReBAR 提醒”；需要 BIOS 打开 Above 4G Decoding 并留出 8 GiB 对齐的空闲 MMIO 空间，否则 EFI 会跳过（保持原 BAR）。万一开启后系统进不去，可在 WinRE 里删除 ESP 的 `\EFI\40HX\REBAR.CFG` 或重跑安装器取消勾选。不需要 ReBAR 就保持不勾选（或传 `--no-rebar`）。
 - **Secure Boot：自签 EFI（高级）**（右上角，默认不勾选）— 勾选后会在安装前弹出提醒：安装器会给 ESP 上的显示 EFI 自签，并提示你到 BIOS 里追加 `CMP30HX-SB.cer`。不勾选则保持未签名（Secure Boot 需关闭）；不需要就保持不勾选（或传 `--no-sign-efi`）。
 - **EFI Gen3 阶段（推荐）**（右上角，默认勾选）— 写 `\EFI\40HX\GEN3.CFG=1`：`BOOTX64.EFI` 先做 EFI 阶段 Gen3（4 门 + 策略/TLS + post-FLR）再链到 `DISPLAY.EFI` 做显示解锁。不勾选则写 `=0`，只用 Windows 任务设 Gen3；命令行 `--efi-gen3` / `--no-efi-gen3`，脚本 `-NoEfiGen3`。
+- **Gen3 稳定性：关快速启动 + ASPM**（右上角，默认勾选）— 安装时关闭快速启动和 PCIe ASPM（原值保存到 `power-before-unlock.json`，卸载时恢复）；不勾选传 `-NoPowerTweaks`，不改这两项；命令行 `--power-tweaks` / `--no-power-tweaks`。
+- **状态面板 / 刷新状态** — 顶部面板显示：30HX 设备名与 PnP 状态、驱动版本/Display Attached·Active/P-State/频率/功耗、`nvlddmkm.sys` 签名者（NVIDIA 原签 vs 修改版，建议 RainCandy 621.72 但不强制）、PCIe 链路（`CMP30HX-Gen3Set.exe --status`）、快速启动/ASPM、最近一次 `verify-last.txt`、计划任务状态和触发器数量；点“刷新状态”重新读取（脚本 `scripts\status_summary.ps1`，也可手动运行）。
+- **跑分/自检** — 依次运行 `verify_display.ps1` 和 `bench_gpu.py`，输出实时日志。
+- **检查与修复** — 直接运行 `scripts\check_and_fix.ps1`（桌面生成报告，见下文）。
+- **切 Gen3 / 切 Gen2** — 调用 `scripts\set_pcie_gen.ps1 -Gen 3|2`；切 Gen2 会先确认，从 Gen3 降级需重启生效。
 - **恢复原状（卸载）**（右下角）— 移除 EFI、启动项、计划任务、`TPC.CFG` 与注册表设置，保留 `C:\ProgramData\cmp-display\vbios.rom`，可以随时重装。等效于 `CMP30HX-Setup.exe --uninstall`。
 - **打开日志文件** — `C:\ProgramData\cmp-display\work\setup-gui-*.log`。
 
@@ -85,7 +90,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockV
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 ```
 
-脚本参数与流程见 [`scripts/README.md`](scripts/README.md)。`CMP30HX-Setup.exe` 支持 `--uninstall`、`--yes`、`--tpc`、`--no-tpc`、`--rebar`、`--no-rebar`、`--sign-efi`、`--no-sign-efi`、`--efi-gen3`、`--no-efi-gen3`、`--resume`；控制台版是 `OneClick-Install.cmd`（`-NoEfiGen3` 关闭 EFI Gen3 阶段）；`build_and_install.ps1` / `install_display.ps1` 还支持 `-NoPowerTweaks`（不关闭快速启动 / PCIe ASPM）。
+脚本参数与流程见 [`scripts/README.md`](scripts/README.md)。`CMP30HX-Setup.exe` 支持 `--uninstall`、`--yes`、`--tpc`、`--no-tpc`、`--rebar`、`--no-rebar`、`--sign-efi`、`--no-sign-efi`、`--efi-gen3`、`--no-efi-gen3`、`--power-tweaks`、`--no-power-tweaks`、`--resume`；控制台版是 `OneClick-Install.cmd`（`-NoEfiGen3` 关闭 EFI Gen3 阶段）；`build_and_install.ps1` / `install_display.ps1` 还支持 `-NoPowerTweaks`（不关闭快速启动 / PCIe ASPM）。
 
 ## 开核（可选，默认关）
 
@@ -206,8 +211,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或在 BIOS 里把该启动项置顶
 - **ESP 没有 `BOOTX64.EFI` / `DISPLAY.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`（或先跑一次 `Check-And-Fix.cmd`，它会补齐 `DISPLAY.EFI`）
 - **EFI 日志缺 `HANDOFF_READY`** → EFI 跑了但交接失败，附诊断报告
-- **检测到与实测环境不同的驱动（如 30HX 在系统里显示为 GTX 1660 SUPER）** → **本解锁需要修改版（魔改）驱动**：实测用的是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通（装后可能 Code 43 / 设备 Error）**，不要在解锁状态下换官方驱动。不同修改版驱动的显示 / 链路行为可能不同，DP 不亮或只有 Gen1 时建议先用与实测相同的驱动版本对照
-- **30HX 设备状态不是 OK（驱动没加载 / 可能为 Code 43）** → nvidia-smi 无法通信、`NvAdminDevice` 不可用，Gen3/Gen2 都设不了，但这不影响 EFI 解锁；请先在设备管理器看错误代码，换回能用的驱动或重装与实测相同的 621.72 修改版驱动（显示名 `NVIDIA CMP 30HX (RainCandy Technology)`），重启后重跑本工具
+- **检测到与实测环境不同的驱动（如 30HX 在系统里显示为 GTX 1660 SUPER）** → **本解锁需要修改版（魔改）驱动**（**RainCandy 621.72 只是建议，不是必须**——它完整实测通过，显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM；其它可用的修改版驱动也可以）；**官方原签驱动未跑通（装后可能 Code 43 / 设备 Error）**，不要在解锁状态下换官方驱动。不同修改版驱动的显示 / 链路行为可能不同，DP 不亮或只有 Gen1 时建议优先对照实测同款 RainCandy 621.72
+- **30HX 设备状态不是 OK（驱动没加载 / 可能为 Code 43）** → nvidia-smi 无法通信、`NvAdminDevice` 不可用，Gen3/Gen2 都设不了，但这不影响 EFI 解锁；请先在设备管理器看错误代码，换回之前能用的修改版驱动，或重装实测同款 RainCandy 621.72 修改版驱动（显示名 `NVIDIA CMP 30HX (RainCandy Technology)`），重启后重跑本工具
 - **RM 报告插槽 / 芯片组 / 延长线只支持 PCIe Gen1 / Gen2** → 只到 Gen2 时工具会自动回退设成 Gen2 x16（约 6 GB/s，够用）；想要 Gen3 需把 30HX 插到主板直连的 PCIe x16 主插槽（不用延长线 / 转接卡），BIOS 里 PCIe 速率设为 Auto / Gen3；只到 Gen1 时只能换插槽 / 平台。若 EFI 日志里 `LCAP` 显示链路本身支持 Gen2/Gen3（如 `00453d02`）但 RM 只报 Gen1，工具会提示更像插槽 / 转接卡 / 延长线 / BIOS 限制；若 `LCAP` 也只到 Gen1，则提示更像插槽 / BIOS 把链路锁在 Gen1。
 - **RM 显示能力为 Gen3（`max=Gen3/cap=Gen3`）但当前仍是 Gen1** → 能力没问题，是 Windows 训练/请求没成功（`SET_PCIE_SPEED` 被拒绝 `0x56/0x40`、驱动未就绪、安全软件拦截，或刚休眠恢复/省电掉速）：重跑 `Check-And-Fix.cmd` 或重启后再试，并看 `gen3-set.log`；安装器默认关闭快速启动和 PCIe ASPM、`CMP30HX-Gen3Speed` 有延迟重试触发器来减少这种情况。
 - **`REBAR.CFG=1` 但 ReBAR 未生效（EFI 日志 SKIPPED/FAILED 或 BAR1 仍很小）** → 可能 BIOS 未开 Above 4G Decoding，或没有 8 GiB 对齐的空闲 64 位 MMIO 空间；原 BAR 不受影响，不需要 ReBAR 可重跑安装器取消勾选
@@ -224,7 +229,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - 其它 30HX VBIOS 按结构自动适配，没有逐一实测。若日志出现 `… needs a dedicated adapter`，说明这份 VBIOS 缺少预期结构，需要提供该卡 `.rom` 加适配。
 - 已验证环境使用的是 CPU-RM 模式（`EnableGpuFirmware=0`、`RmDisableGspLoad=1`）；注册表里不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（测试中曾导致蓝屏循环）。
 - 如果主板插槽或延长线本身只有 PCIe 2.0，Gen3 任务会记录 `limited to PCIe Gen2` 并退出，不会反复重试。
-- **需要修改版（魔改）驱动**：实测环境是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，非 NVIDIA 原签，CPU-RM）；官方原签 621.72 在解锁状态下设备报 Error（可能为 Code 43）、`nvidia-smi` 无法通信，本解锁未在官方驱动上跑通（目前仅一例反馈，原因未定位）。
+- **需要修改版（魔改）驱动（RainCandy 621.72 只是建议，不是必须；其它修改版也可以）**：实测环境是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，非 NVIDIA 原签，CPU-RM）；官方原签 621.72 在解锁状态下设备报 Error（可能为 Code 43）、`nvidia-smi` 无法通信，本解锁未在官方驱动上跑通（目前仅一例反馈，原因未定位）。
 - 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其开机任务可能把链路重新锁回 Gen2（注册表 `RMPcieLinkSpeed=0x80000009`），建议先卸载或停用（`Check-And-Fix` 会把 `0x80000009` 纠正为 5 并提示）。
 - 安装器默认关闭快速启动（`HiberbootEnabled=0`）和 PCIe ASPM（AC/DC=0），原值保存在 `C:\ProgramData\cmp-display\power-before-unlock.json`，卸载时（或 `-NoPowerTweaks`）恢复；这两项只为减少 Gen3 掉速，不改变硬件能力上限。`CMP30HX-Gen3Speed` 有 4 个触发器：开机、开机+45s、登录+15s、登录+60s（同一参数，重叠时按默认策略跳过）。
 - ReBAR 8 GiB 是可选实验功能，测试机（H81M-E33）未实测生效；开启前确认 BIOS 有 Above 4G Decoding / 大 MMIO 窗口，并知道怎么在 WinRE 删除 `\EFI\40HX\REBAR.CFG`。
