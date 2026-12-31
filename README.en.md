@@ -4,9 +4,9 @@
 
 Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights up DP / DVI, switches PCIe to Gen3 x16, optionally unlocks TPC/SM cores (22 → 24 SM), and ships one-click install / restore, Check-And-Fix, emergency restore and stress-test tooling. **No SPI flashing, no fuse programming, no driver modification.**
 
-## Original contributions (focus)
+## Main work and additions (focus)
 
-The original work here is a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. It started from the 40HX (TU106) NOFLR / display-unlock approach, but three 30HX-specific adaptations were needed:
+Building on the 40HX (TU106) NOFLR / display-unlock approach (the underlying EFI, Booter/TX assets and general ideas come from upstream; see Credits), this repository focuses on a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. The 40HX approach could not be used as-is; our main 30HX-specific adaptations were:
 
 - **2 MiB Booter staging window**: reduce the EFI Booter `IMAGE_BYTES` from `0x1bfadc8` to `0x200000` (window `[FB-6MiB, FB-1MiB)`), clear of the TU116 Windows driver ACR landing, so the driver initialises in the same boot without a FLR.
 - **Minimal 5-write volatile display-unlock payload**: `DEBUGCTRL_PLM`, `FLOORSWEEP_PLM`, `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`; gates are closed again before handoff; no fuse data is written.
@@ -59,7 +59,7 @@ Full usage, GUI options, command table, Check-And-Fix, limitations and troublesh
 | Document | Content |
 |---|---|
 | [`docs/USAGE.en.md`](docs/USAGE.en.md) / [`docs/USAGE.md`](docs/USAGE.md) | **Usage**: requirements, GUI options, commands, Check-And-Fix, emergency restore, limitations, troubleshooting (EN / 中文) |
-| [`docs/NOFLR.md`](docs/NOFLR.md) | Original NOFLR handoff approach and differences from the 40HX scheme |
+| [`docs/NOFLR.md`](docs/NOFLR.md) | NOFLR handoff approach and differences from the 40HX scheme |
 | [`docs/FINDINGS.md`](docs/FINDINGS.md) | Experiment log and evidence |
 | [`efi/README.md`](efi/README.md) · [`vbios/README.md`](vbios/README.md) | EFI build / two-stage Gen3; VBIOS patcher |
 | [`scripts/README.md`](scripts/README.md) | Script reference (install, uninstall, Check-And-Fix, stress, power, link) |

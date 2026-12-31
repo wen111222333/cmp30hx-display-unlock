@@ -4,9 +4,9 @@
 
 面向 NVIDIA CMP 30HX（TU116，`10de:2189`，6 GiB）的纯软件解锁工具：点亮 DP / DVI、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核（22 → 24 SM），并附带一键安装 / 恢复、检查修复、救急恢复、烤机监控。**不刷写 VBIOS、不写熔丝、不改驱动文件。**
 
-## 原创贡献（重点）
+## 主要工作与增量（重点）
 
-本仓库的原创工作是 **CMP 30HX（TU116）上的 NOFLR 显示解锁交接**——不做交棒前的 PCIe FLR，让 UEFI 阶段建立的易失显示状态直接带入 Windows 驱动。起点是 40HX（TU106）的 NOFLR / 显示解锁方案，但不能直接照搬，做了三处 30HX 专属适配：
+在 40HX（TU106）的 NOFLR / 显示解锁方案基础上（底层 EFI、Booter/TX 资产与总体思路来自上游，见文末来源），本仓库主要围绕 **CMP 30HX（TU116）上的 NOFLR 显示解锁交接**做了适配与整理——不做交棒前的 PCIe FLR，让 UEFI 阶段建立的易失显示状态直接带入 Windows 驱动。40HX 方案不能直接照搬，我们主要处理了三处 30HX 适配：
 
 - **2 MiB Booter staging 窗口**：把 EFI Booter 的 `IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `0x200000`（窗口 `[FB-6MiB, FB-1MiB)`），避开 TU116 Windows 驱动 ACR 落点；不做 FLR 也能在同一次开机完成驱动初始化。
 - **最小 5 写易失显示解锁 payload**：`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前关回门控；不写熔丝数据。
@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 |---|---|
 | [`docs/USAGE.md`](docs/USAGE.md) | **使用说明**：环境要求、GUI 选项、常用命令、Check-And-Fix、救急恢复、已知限制、排错 |
 | [`docs/USAGE.en.md`](docs/USAGE.en.md) | Usage (English detailed) |
-| [`docs/NOFLR.md`](docs/NOFLR.md) | NOFLR 交接原创思路、与 40HX 方案的区别 |
+| [`docs/NOFLR.md`](docs/NOFLR.md) | NOFLR 交接思路、与 40HX 方案的区别 |
 | [`docs/FINDINGS.md`](docs/FINDINGS.md) | 实验记录与证据 |
 | [`efi/README.md`](efi/README.md) · [`vbios/README.md`](vbios/README.md) | EFI 构建 / 两级 Gen3 阶段；VBIOS 补丁生成器 |
 | [`scripts/README.md`](scripts/README.md) | 脚本参数一览（安装、卸载、检查修复、烤机、功耗、链路） |

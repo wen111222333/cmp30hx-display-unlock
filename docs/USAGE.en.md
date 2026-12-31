@@ -1,6 +1,6 @@
 # Usage (30HX Unlock Tool)
 
-English companion of [`README.en.md`](../README.en.md); detailed Chinese version: [`USAGE.md`](USAGE.md). Original contributions / principles: [`NOFLR.md`](NOFLR.md), [`FINDINGS.md`](FINDINGS.md).
+English companion of [`README.en.md`](../README.en.md); detailed Chinese version: [`USAGE.md`](USAGE.md). Main work / principles: [`NOFLR.md`](NOFLR.md), [`FINDINGS.md`](FINDINGS.md).
 
 ## 1. Requirements
 
