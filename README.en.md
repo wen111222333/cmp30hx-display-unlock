@@ -4,7 +4,7 @@
 
 Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights up DP / DVI, switches PCIe to Gen3 x16, optionally unlocks TPC/SM cores (22 → 24 SM), and ships one-click install / restore, Check-And-Fix, emergency restore and stress-test tooling. **No SPI flashing, no fuse programming, no driver modification.**
 
-## Main work and additions (focus)
+## Main work and innovations (focus)
 
 Building on the 40HX (TU106) NOFLR / display-unlock approach (the underlying EFI, Booter/TX assets and general ideas come from upstream; see Credits), this repository focuses on a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. The 40HX approach could not be used as-is; our main 30HX-specific adaptations were:
 
