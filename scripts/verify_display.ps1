@@ -41,7 +41,8 @@ $ok = $true
 
 # 1. PnP device status
 try {
-    $gpu = Get-PnpDevice -Class Display -ErrorAction Stop |
+    # -PresentOnly: ignore phantom device records left by old slots / TDRs
+    $gpu = Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop |
         Where-Object { $_.InstanceId -match 'VEN_10DE&DEV_2189' } | Select-Object -First 1
     if ($gpu) {
         $lines.Add(("GPU device      : {0} (problem={1})" -f $gpu.Status, $gpu.ProblemCode))
