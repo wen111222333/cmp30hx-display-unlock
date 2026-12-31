@@ -4,18 +4,6 @@
 
 面向 NVIDIA CMP 30HX（TU116，`10de:2189`，6 GiB）的纯软件解锁工具：点亮 DP / DVI、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核（22 → 24 SM），并附带一键安装 / 恢复、检查修复、救急恢复、烤机监控。**不刷写 VBIOS、不写熔丝、不改驱动文件。**
 
-## 主要工作与创新（重点）
-
-在 40HX（TU106）的 NOFLR / 显示解锁方案基础上（底层 EFI、Booter/TX 资产与总体思路来自上游，见文末来源），本仓库主要围绕 **CMP 30HX（TU116）上的 NOFLR 显示解锁交接**做了适配与整理——不做交棒前的 PCIe FLR，让 UEFI 阶段建立的易失显示状态直接带入 Windows 驱动。40HX 方案不能直接照搬，我们主要处理了三处 30HX 适配：
-
-- **2 MiB Booter staging 窗口**：把 EFI Booter 的 `IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `0x200000`（窗口 `[FB-6MiB, FB-1MiB)`），避开 TU116 Windows 驱动 ACR 落点；不做 FLR 也能在同一次开机完成驱动初始化。
-- **最小 5 写易失显示解锁 payload**：`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前关回门控；不写熔丝数据。
-- **只补显示表、不碰时钟表**：VBIOS 覆盖只补 BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`，保留 30HX 原厂 PROG / P-State 时钟表（照搬 40HX 时钟表 / DP 脚本补丁可能让 120/144 Hz 偶发闪屏，单卡 A/B 观察、证据有限）。
-- **两级 EFI Gen3**：`BOOTX64.EFI` 做 Gen3 阶段（4 门负载 + GPU/根端口 `LnkCtl2.TLS=3` + Retrain 轮询 + post-Gen3 FLR）→ `DISPLAY.EFI` 做 NOFLR 显示解锁并重写一次 TLS → Windows；4 门负载 SHA-256 与社区工具相同布局（`56e5addb…`），两级拆分是为了同时保住 Gen3 与 NOFLR 显示。
-- **配套工程**：结构驱动的 VBIOS 补丁生成器、一键 GUI、`Check-And-Fix`、`Emergency-Restore`、烤机 / 功耗 / 链路切换、开机健康记录等工具（见下）。
-
-原理、证据与和 40HX 的逐项差异：[`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
-
 ## 功能简介
 
 | 功能 | 一句话说明 |
@@ -31,6 +19,18 @@
 | 检查与修复 | `Check-And-Fix.cmd`：自动修复常见问题 + 桌面诊断报告（EFI 日志、驱动、WHEA/PCIe 事件、跑分、自动判读） |
 | 收集报告 / 救急恢复 | 一键打包报告与日志；`Emergency-Restore.cmd` 不依赖 EFI / 驱动 / Python（WinRE 可用） |
 | 烤机 / 功耗 / 链路 | `bench_gpu.py --stress N [--json]`；`power_mode.ps1 -Limit 125\|145`；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |
+
+## 主要工作与创新（重点）
+
+在 40HX（TU106）的 NOFLR / 显示解锁方案基础上（底层 EFI、Booter/TX 资产与总体思路来自上游，见文末来源），本仓库主要围绕 **CMP 30HX（TU116）上的 NOFLR 显示解锁交接**做了适配与整理——不做交棒前的 PCIe FLR，让 UEFI 阶段建立的易失显示状态直接带入 Windows 驱动。40HX 方案不能直接照搬，我们主要处理了三处 30HX 适配：
+
+- **2 MiB Booter staging 窗口**：把 EFI Booter 的 `IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `0x200000`（窗口 `[FB-6MiB, FB-1MiB)`），避开 TU116 Windows 驱动 ACR 落点；不做 FLR 也能在同一次开机完成驱动初始化。
+- **最小 5 写易失显示解锁 payload**：`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前关回门控；不写熔丝数据。
+- **只补显示表、不碰时钟表**：VBIOS 覆盖只补 BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`，保留 30HX 原厂 PROG / P-State 时钟表（照搬 40HX 时钟表 / DP 脚本补丁可能让 120/144 Hz 偶发闪屏，单卡 A/B 观察、证据有限）。
+- **两级 EFI Gen3**：`BOOTX64.EFI` 做 Gen3 阶段（4 门负载 + GPU/根端口 `LnkCtl2.TLS=3` + Retrain 轮询 + post-Gen3 FLR）→ `DISPLAY.EFI` 做 NOFLR 显示解锁并重写一次 TLS → Windows；4 门负载 SHA-256 与社区工具相同布局（`56e5addb…`），两级拆分是为了同时保住 Gen3 与 NOFLR 显示。
+- **配套工程**：结构驱动的 VBIOS 补丁生成器、一键 GUI、`Check-And-Fix`、`Emergency-Restore`、烤机 / 功耗 / 链路切换、开机健康记录等工具（见下）。
+
+原理、证据与和 40HX 的逐项差异：[`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
 
 ## 快速开始
 

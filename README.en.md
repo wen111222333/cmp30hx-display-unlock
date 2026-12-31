@@ -4,18 +4,6 @@
 
 Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights up DP / DVI, switches PCIe to Gen3 x16, optionally unlocks TPC/SM cores (22 → 24 SM), and ships one-click install / restore, Check-And-Fix, emergency restore and stress-test tooling. **No SPI flashing, no fuse programming, no driver modification.**
 
-## Main work and innovations (focus)
-
-Building on the 40HX (TU106) NOFLR / display-unlock approach (the underlying EFI, Booter/TX assets and general ideas come from upstream; see Credits), this repository focuses on a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. The 40HX approach could not be used as-is; our main 30HX-specific adaptations were:
-
-- **2 MiB Booter staging window**: reduce the EFI Booter `IMAGE_BYTES` from `0x1bfadc8` to `0x200000` (window `[FB-6MiB, FB-1MiB)`), clear of the TU116 Windows driver ACR landing, so the driver initialises in the same boot without a FLR.
-- **Minimal 5-write volatile display-unlock payload**: `DEBUGCTRL_PLM`, `FLOORSWEEP_PLM`, `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`; gates are closed again before handoff; no fuse data is written.
-- **Display tables only, no clock tables**: the VBIOS override patches only BIT pointers, GPIO, DCB/Connector, TMDS, DP `header[11]` + `LEVELS` and `PADCTL`, keeping the stock 30HX PROG / P-State clocks (copying the 40HX clock / DP-script patches may cause occasional 120/144 Hz flicker — single-card A/B observation, limited evidence).
-- **Two-stage EFI Gen3**: `BOOTX64.EFI` runs the Gen3 stage (4-gate payload + GPU/root-port `LnkCtl2.TLS=3` + retrain poll + post-Gen3 FLR) and chains to `DISPLAY.EFI` (NOFLR display unlock, TLS re-applied) -> Windows. The 4-gate payload has the same layout / SHA-256 `56e5addb…` as community tools; splitting into two stages keeps both Gen3 and the NOFLR display unlock.
-- **Supporting tooling**: structure-driven VBIOS patcher, one-click GUI, Check-And-Fix, Emergency-Restore, stress / power / link switching, boot health log, etc. (see below).
-
-Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
-
 ## Features
 
 | Feature | In one line |
@@ -31,6 +19,18 @@ Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](do
 | Check-And-Fix | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
 | Collect reports / emergency restore | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE) |
 | Stress / power / link | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
+
+## Main work and innovations (focus)
+
+Building on the 40HX (TU106) NOFLR / display-unlock approach (the underlying EFI, Booter/TX assets and general ideas come from upstream; see Credits), this repository focuses on a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. The 40HX approach could not be used as-is; our main 30HX-specific adaptations were:
+
+- **2 MiB Booter staging window**: reduce the EFI Booter `IMAGE_BYTES` from `0x1bfadc8` to `0x200000` (window `[FB-6MiB, FB-1MiB)`), clear of the TU116 Windows driver ACR landing, so the driver initialises in the same boot without a FLR.
+- **Minimal 5-write volatile display-unlock payload**: `DEBUGCTRL_PLM`, `FLOORSWEEP_PLM`, `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`; gates are closed again before handoff; no fuse data is written.
+- **Display tables only, no clock tables**: the VBIOS override patches only BIT pointers, GPIO, DCB/Connector, TMDS, DP `header[11]` + `LEVELS` and `PADCTL`, keeping the stock 30HX PROG / P-State clocks (copying the 40HX clock / DP-script patches may cause occasional 120/144 Hz flicker — single-card A/B observation, limited evidence).
+- **Two-stage EFI Gen3**: `BOOTX64.EFI` runs the Gen3 stage (4-gate payload + GPU/root-port `LnkCtl2.TLS=3` + retrain poll + post-Gen3 FLR) and chains to `DISPLAY.EFI` (NOFLR display unlock, TLS re-applied) -> Windows. The 4-gate payload has the same layout / SHA-256 `56e5addb…` as community tools; splitting into two stages keeps both Gen3 and the NOFLR display unlock.
+- **Supporting tooling**: structure-driven VBIOS patcher, one-click GUI, Check-And-Fix, Emergency-Restore, stress / power / link switching, boot health log, etc. (see below).
+
+Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
 
 ## Quick start
 
