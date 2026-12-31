@@ -1,4 +1,4 @@
-﻿# CMP 30HX 显示输出解锁（DP / DVI）+ PCIe Gen3（Windows 纯软件）
+﻿# CMP 30HX 显示输出解锁（DP / DVI）+工具
 
 [English README](README.en.md)
 

@@ -1,4 +1,4 @@
-# CMP 30HX Display Output Unlock (DP / DVI) + PCIe Gen3 (Windows, pure software)
+# CMP 30HX Display Output Unlock (DP / DVI) + Tools
 
 [中文 README](README.md)
 
