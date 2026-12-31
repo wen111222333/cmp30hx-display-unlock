@@ -1,8 +1,20 @@
+diff --git a/windows/efi-rust/app/build.rs b/windows/efi-rust/app/build.rs
+index 870302b..2fdf702 100644
+--- a/windows/efi-rust/app/build.rs
++++ b/windows/efi-rust/app/build.rs
+@@ -10,6 +10,7 @@ fn main() {
+     let inputs = app.join("../../tools/unlock40x");
+     for name in [
+         "v67_payload.bin",
++        "v67_gen3.bin",
+         "booter_ucode_prod.bin",
+         "gsp_rm_boot_dbg.bin",
+         "fwsec_40hx_prod.bin",
 diff --git a/windows/efi-rust/app/prepare_assets.py b/windows/efi-rust/app/prepare_assets.py
-index 54c60ce..b4de3ba 100644
+index 54c60ce..56298be 100644
 --- a/windows/efi-rust/app/prepare_assets.py
 +++ b/windows/efi-rust/app/prepare_assets.py
-@@ -10,16 +10,26 @@ import tempfile
+@@ -10,16 +10,29 @@ import tempfile
  import os
  
  PINS = {
@@ -12,6 +24,9 @@ index 54c60ce..b4de3ba 100644
 +    # + FLOORSWEEP_PLM open, SEC2 RESET_PLM=0xff, WPR2_HI=0, WPR2_LO=0x1ffffe00;
 +    # write-only D27 terminal -> 0x1CDD -> exit.
 +    "v67_payload.bin": (0xfa00, "46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267"),
++    # 30HX TU116 EFI Gen3-stage payload (efi/make_payload.py --gen3): 4 gates
++    # DEBUGCTRL_PLM + FLOORSWEEP_PLM + XVE_B_PLM + XP3G_PLM0, full D27 tail.
++    "v67_gen3.bin": (0xfa00, "56e5addb843e5562db9fa7b6dade7b2badea08b4d03822bccabcd09c26ced9d8"),
 +    # EXPERIMENTAL 30HX: TU116 Booter image from booter_load_tu11x.bin BTL1
 +    # (image 0xe600, PATCH_LOC 0x8600, 16-byte SIG_PROD b0884011...).
 +    "booter_ucode_prod.bin": (0xe600, "be0e00ca9379023438ad6466d9d9f38b2c97f694d54d154553e46479edc96af0"),
@@ -34,7 +49,7 @@ index 54c60ce..b4de3ba 100644
  
  
  def prepare(inputs, output):
-@@ -29,26 +39,26 @@ def prepare(inputs, output):
+@@ -29,26 +42,26 @@ def prepare(inputs, output):
          if len(blob) != size or hashlib.sha256(blob).hexdigest() != digest:
              raise ValueError(f"Pinned input mismatch: {name}")
          blobs[name] = blob
@@ -73,12 +88,14 @@ index 54c60ce..b4de3ba 100644
      output.mkdir(parents=True, exist_ok=True)
      # Validate every input and derived control before publishing any asset.
 diff --git a/windows/efi-rust/app/src/assets.rs b/windows/efi-rust/app/src/assets.rs
-index 0b32633..417f963 100644
+index 0b32633..fca8be1 100644
 --- a/windows/efi-rust/app/src/assets.rs
 +++ b/windows/efi-rust/app/src/assets.rs
-@@ -3,7 +3,9 @@
+@@ -2,8 +2,11 @@
+ //! Existing NVIDIA inputs are verified locally and embedded only in the
  //! opt-in compute unlock build. No new firmware image is stored in the Rust source.
  pub const FULL: &[u8; 0xfa00] = include_bytes!(concat!(env!("OUT_DIR"), "/v67_payload.bin"));
++pub const GEN3: &[u8; 0xfa00] = include_bytes!(concat!(env!("OUT_DIR"), "/v67_gen3.bin"));
  pub const ZERO: &[u8; 0xfa00] = include_bytes!(concat!(env!("OUT_DIR"), "/payload_zero.bin"));
 -pub const BOOTER: &[u8; 0xe700] =
 +// EXPERIMENTAL 30HX: TU116 Booter image extracted from nv-uefi-unlocker's
@@ -262,7 +279,7 @@ index 0000000..86f2b86
 +    ok
 +}
 diff --git a/windows/efi-rust/app/src/fuse.rs b/windows/efi-rust/app/src/fuse.rs
-index 6338d26..9d3e7b8 100644
+index 6338d26..5fe1e61 100644
 --- a/windows/efi-rust/app/src/fuse.rs
 +++ b/windows/efi-rust/app/src/fuse.rs
 @@ -107,6 +107,118 @@ pub fn capture_gates(mmio: &mut Mmio, profile: Profile) -> GateSnapshot {
@@ -384,7 +401,7 @@ index 6338d26..9d3e7b8 100644
  pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Output) {
      let mut direct = DirectMmio(mmio);
      if let Some(reports) = fuse::recover_gates(&mut direct, snapshot) {
-@@ -119,19 +231,44 @@ pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Outp
+@@ -119,19 +231,46 @@ pub fn recover_gates(mmio: &mut Mmio, snapshot: &GateSnapshot, output: &mut Outp
      }
  }
  
@@ -419,6 +436,8 @@ index 6338d26..9d3e7b8 100644
      snapshot: &GateSnapshot,
      devid_swap: bool,
 +    tpc_unlock: bool,
++    gen3_stage: bool,
++    gen3_policy: bool,
      output: &mut Output,
  ) -> Result<(), Status> {
      let roots = RebarRoots::collect(pci).ok();
@@ -433,16 +452,60 @@ index 6338d26..9d3e7b8 100644
      let trace = Trace::with_capacity(capacity)?;
      let mut shadow_vec = Vec::<u32>::new();
      shadow_vec
-@@ -152,7 +289,8 @@ pub fn execute(
+@@ -152,7 +291,10 @@ pub fn execute(
          roots,
          trace,
      };
 -    let report = fuse::run(&mut backend, snapshot, shadows, devid_swap);
-+    let report = fuse::run_with_tpc(&mut backend, snapshot, shadows, devid_swap, tpc_unlock);
-+    handoff_cleanup(backend.mmio, output);
++    let report = fuse::run_with_tpc(&mut backend, snapshot, shadows, devid_swap, tpc_unlock, gen3_stage, gen3_policy);
++    if !gen3_stage {
++        handoff_cleanup(backend.mmio, output);
++    }
      if report.result.is_err() {
          output.diagnostic();
      }
+@@ -211,7 +353,7 @@ pub fn execute(
+         ))?;
+     }
+     output.checkpoint(format_args!(
+-        "CMPUNLOCKER-FUSE: RESULT {:?} LCAP={:08x} LCAP2={:08x} VSEC={:08x} XP0={:08x} gpu_tls={} port_tls={}\n",
++        "CMPUNLOCKER-FUSE: RESULT {:?} LCAP={:08x} LCAP2={:08x} VSEC={:08x} XP0={:08x} gpu_tls={} port_tls={} retrain={}\n",
+         report.result,
+         report.lcap,
+         report.lcap2,
+@@ -219,6 +361,7 @@ pub fn execute(
+         report.xp0,
+         report.gpu_tls_set,
+         report.port_tls_set,
++        report.gen3_retrain_ok,
+     ))?;
+     report.result.map_err(|_| Status::DEVICE_ERROR)
+ }
+diff --git a/windows/efi-rust/app/src/handoff.rs b/windows/efi-rust/app/src/handoff.rs
+index 0647cb9..9eb67cb 100644
+--- a/windows/efi-rust/app/src/handoff.rs
++++ b/windows/efi-rust/app/src/handoff.rs
+@@ -25,6 +25,20 @@ pub fn windows() -> Result<Handle, Status> {
+     windows_prepared().map(|prepared| prepared.image)
+ }
+ 
++/// Stage 1 (EFI Gen3 mode) chains to the display EFI on the same ESP instead
++/// of Windows; the display EFI then chainloads Windows as usual.
++#[cfg(feature = "unlock")]
++pub fn display_prepared() -> Result<Prepared, Status> {
++    let image = protocol::<LoadedImage>(boot::image_handle())?;
++    let volume = image.device().ok_or(Status::NOT_FOUND)?;
++    let prepared = load_from_volume(volume, cstr16!("\\EFI\\30HX\\DISPLAY.EFI")).map(|image| Prepared {
++        image,
++        source: SourceKind::Firmware,
++    })?;
++    crate::cprintln!("CMPUNLOCKER-GEN3STAGE: DISPLAY_PREPARED \\EFI\\30HX\\DISPLAY.EFI");
++    Ok(prepared)
++}
++
+ pub fn windows_prepared() -> Result<Prepared, Status> {
+     let (own_volume, self_is_windows) = {
+         let image = protocol::<LoadedImage>(boot::image_handle())?;
 diff --git a/windows/efi-rust/app/src/hardware.rs b/windows/efi-rust/app/src/hardware.rs
 index 3b612fd..f9f289a 100644
 --- a/windows/efi-rust/app/src/hardware.rs
@@ -483,10 +546,10 @@ index 38054bc..64bcc8d 100644
              }
              Ok::<(), Status>(())
 diff --git a/windows/efi-rust/app/src/policy.rs b/windows/efi-rust/app/src/policy.rs
-index 66504b5..2cc6e2f 100644
+index 66504b5..048f321 100644
 --- a/windows/efi-rust/app/src/policy.rs
 +++ b/windows/efi-rust/app/src/policy.rs
-@@ -85,6 +85,28 @@ pub fn devid_swap_requested() -> bool {
+@@ -85,6 +85,70 @@ pub fn devid_swap_requested() -> bool {
      enabled
  }
  
@@ -510,6 +573,48 @@ index 66504b5..2cc6e2f 100644
 +        enabled
 +    );
 +    enabled
++}
++
++fn gen3_stage_file_policy(bytes: &[u8]) -> Option<bool> {
++    match bytes {
++        b"CMP40HX_EFI_GEN3_V1=1\n" => Some(true),
++        b"CMP40HX_EFI_GEN3_V1=0\n" => Some(false),
++        _ => None,
++    }
++}
++
++#[cfg(feature = "unlock")]
++fn is_display_stage_image() -> bool {
++    let Ok(image) = protocol::<LoadedImage>(boot::image_handle()) else {
++        return false;
++    };
++    image.file_path().is_some_and(|path| {
++        cmp40_efi_core::image_path::file_path_matches(path.as_bytes(), "\\EFI\\30HX\\DISPLAY.EFI")
++    })
++}
++
++/// Raw GEN3.CFG switch (read on both stages before any GPU mutation).
++/// The display stage re-applies the Gen3 policy/TLS after its own Booter run
++/// while the XVE_B/XP3G gates stay open from stage 1.
++#[cfg(feature = "unlock")]
++pub fn efi_gen3_cfg_enabled() -> bool {
++    let Ok(image) = protocol::<LoadedImage>(boot::image_handle()) else {
++        return false;
++    };
++    let policy = read_policy(&image, cstr16!("\\EFI\\40HX\\GEN3.CFG"), gen3_stage_file_policy);
++    let enabled = matches!(policy, Ok(Some(true)));
++    crate::cprintln!(
++        "CMPUNLOCKER-GEN3CFG: POLICY file={:?} enabled={}",
++        policy,
++        enabled
++    );
++    enabled
++}
++
++/// Stage-1 EFI Gen3 mode: GEN3.CFG=1 and this image is not DISPLAY.EFI.
++#[cfg(feature = "unlock")]
++pub fn efi_gen3_stage_requested() -> bool {
++    !is_display_stage_image()
 +}
 +
  #[cfg(feature = "unlock")]
@@ -541,7 +646,7 @@ index d229d17..29908ea 100644
 +    status
  }
 diff --git a/windows/efi-rust/app/src/unlock.rs b/windows/efi-rust/app/src/unlock.rs
-index f99d824..c5320bd 100644
+index f99d824..6e9b81e 100644
 --- a/windows/efi-rust/app/src/unlock.rs
 +++ b/windows/efi-rust/app/src/unlock.rs
 @@ -3,7 +3,7 @@
@@ -553,15 +658,17 @@ index f99d824..c5320bd 100644
      hardware::{Mmio, Pci},
      output::{Output, Trace},
      policy, rebar, terminal,
-@@ -27,6 +27,7 @@ struct RunOptions {
+@@ -27,6 +27,9 @@ struct RunOptions {
      rebar: bool,
      fuse: Option<Profile>,
      devid_swap: bool,
 +    tpc_unlock: bool,
++    gen3_stage: bool,
++    gen3_policy: bool,
  }
  
  #[derive(Clone, Copy)]
-@@ -95,13 +96,17 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -95,13 +98,17 @@ fn entry_variant(image: ComputeImage) -> Status {
      if let Err(error) = uefi::helpers::init() {
          return error.status();
      }
@@ -586,16 +693,22 @@ index f99d824..c5320bd 100644
          crate::console::disable();
      }
      let control = image.control;
-@@ -132,6 +137,8 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -132,6 +139,14 @@ fn entry_variant(image: ComputeImage) -> Status {
      // when both binaries retain the same shared Fuse logging code.
      crate::cprintln!("{}", image.fuse_banner);
      let devid_swap = full && policy::devid_swap_requested();
 +    // Optional TPC/SM core unlock (开核), policy file \EFI\40HX\TPC.CFG (default on).
 +    let tpc_unlock = full && policy::tpc_unlock_requested();
++    // Optional EFI Gen3 stage (policy file \EFI\40HX\GEN3.CFG): stage 1 runs the
++    // 4-gate Gen3 policy/TLS, leaves the gates open and chains to
++    // \EFI\30HX\DISPLAY.EFI; the display stage re-applies Gen3 policy/TLS after
++    // its own Booter run and then hands off to Windows.
++    let gen3_policy = full && policy::efi_gen3_cfg_enabled();
++    let gen3_stage = full && gen3_policy && policy::efi_gen3_stage_requested();
      let display = if full {
          policy::display_requested(devid_swap)
      } else {
-@@ -140,8 +147,13 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -140,8 +155,15 @@ fn entry_variant(image: ComputeImage) -> Status {
      let mut options = RunOptions {
          boot: options,
          rebar: rebar_requested,
@@ -606,23 +719,67 @@ index f99d824..c5320bd 100644
          fuse: full.then_some(Profile::Standard),
          devid_swap,
 +        tpc_unlock,
++        gen3_stage,
++        gen3_policy,
      };
      // Resolve all targets without any writes. No-device QEMU exits here.
      let mut gpus = match Pci::discover_all() {
-@@ -253,7 +265,11 @@ fn run(
+@@ -252,8 +274,21 @@ fn run(
+     options: RunOptions,
      image: ComputeImage,
  ) -> Result<(), Status> {
++    let image = if options.gen3_stage {
++        ComputeImage {
++            control: Control::Full,
++            fuse_banner: "CMPUNLOCKER-FUSE: FULL=true GEN3STAGE=true",
++            payload: &assets::GEN3,
++        }
++    } else {
++        image
++    };
      let control = image.control;
 -    output.checkpoint(format_args!("CMPUNLOCKER: BEGIN {:?}; FLR=off\n", control))?;
 +    output.checkpoint(format_args!(
 +        "CMPUNLOCKER: BEGIN {:?}; FLR={}\n",
 +        control,
-+        "off(plmclean-test)"
++        if options.gen3_stage { "gen3-stage(post-flr)" } else { "off(plmclean-test)" }
 +    ))?;
      output.write(format_args!(
          "LOG_FORMAT version=2 image_version={} trace_requested={}\n",
          env!("CARGO_PKG_VERSION"),
-@@ -441,7 +457,14 @@ fn unlock_one(
+@@ -286,7 +321,11 @@ fn run(
+     }
+     // Prepare the OS handoff before any PCI/MMIO mutation.
+     let source = if !options.boot.return_to_bootloader {
+-        let prepared = handoff::windows_prepared()?;
++        let prepared = if options.gen3_stage {
++            handoff::display_prepared()?
++        } else {
++            handoff::windows_prepared()?
++        };
+         *windows = Some(prepared.image);
+         Some(prepared.source)
+     } else {
+@@ -342,7 +381,17 @@ fn run(
+         }
+         unlock_one(pci, iommu, &mut slots, output, &options, image)?;
+     }
+-    output.checkpoint(format_args!("CMPUNLOCKER: HANDOFF_READY {:?}\n", control))
++    if options.gen3_stage {
++        // Do not write HANDOFF_READY in the Gen3 stage: the display_autostart
++        // guard reads the newest EFI log, so a failing second stage must leave
++        // the newest log without HANDOFF_READY (skip re-arming instead of a loop).
++        output.checkpoint(format_args!(
++            "CMPUNLOCKER-GEN3STAGE: READY {:?} (chaining to DISPLAY.EFI)\n",
++            control
++        ))
++    } else {
++        output.checkpoint(format_args!("CMPUNLOCKER: HANDOFF_READY {:?}\n", control))
++    }
+ }
+ 
+ fn unlock_one(
+@@ -441,7 +490,16 @@ fn unlock_one(
          }
          output.checkpoint(format_args!("CMPUNLOCKER: NATIVE_READY {:?}\n", control))?;
          if let Some(ref gates) = fuse_gates {
@@ -633,51 +790,48 @@ index f99d824..c5320bd 100644
 +                gates,
 +                options.devid_swap,
 +                options.tpc_unlock,
++                options.gen3_stage,
++                options.gen3_policy,
 +                output,
 +            )
          } else {
              output.write(format_args!("CMPUNLOCKER-FUSE: SKIPPED ZERO control\n"))
          }
-@@ -459,6 +482,38 @@ fn unlock_one(
+@@ -452,13 +510,32 @@ fn unlock_one(
+         }
+         return Err(status);
+     }
+-    if options.rebar {
++    if options.rebar && !options.gen3_stage {
+         rebar::execute(pci, &mut io.mmio, output)?;
++    } else if options.gen3_stage {
++        output.checkpoint(format_args!(
++            "CMPUNLOCKER-REBAR: SKIPPED gen3 stage (display stage applies ReBAR)\n"
++        ))?;
+     } else {
+         output.checkpoint(format_args!(
              "CMPUNLOCKER-REBAR: SKIPPED no effective opt-in; stock BARs retained\n"
          ))?;
      }
-+    // TU116 needs a post-fuse PCIe FLR so the Windows driver can start during
-+    // normal boot instead of failing with Code 43 until our startup task runs.
-+    // Best-effort only: on failure the Windows runtime-FLR task remains the
-+    // fallback, and the handoff still proceeds.
-+    if false && options.fuse.is_some() {
++    // EFI Gen3 stage: run the upstream post-fuse FLR so FWSEC/Booter/WPR2
++    // residue is gone and the next stage (\EFI\30HX\DISPLAY.EFI) sees a clean
++    // entry state. The XVE_B/XP3G policy gates are deliberately left open by
++    // restore_gates in this stage so the display stage can re-apply the Gen3
++    // policy/TLS after its own Booter run reset the volatile policy.
++    if options.gen3_stage && options.fuse.is_some() {
 +        let flr_ok = flr::post_boot_flr(pci, output);
-+        let _ = output.write(format_args!(
-+            "CMPUNLOCKER-FLR: POST_FUSE {} (Windows startup FLR remains fallback)\n",
++        output.write(format_args!(
++            "CMPUNLOCKER-FLR: POST_GEN3 {} (gen3 stage)\n",
 +            if flr_ok { "Ok" } else { "FAILED" }
-+        ));
-+        // Diagnostic: did the display stage state survive the post-fuse FLR?
-+        let gates = [
-+            io.mmio.read32(0x0002_10e0),
-+            io.mmio.read32(0x0002_10dc),
-+            io.mmio.read32(0x0008_8ab4),
-+            io.mmio.read32(0x0008_e1b0),
-+        ];
-+        let _ = output.write(format_args!(
-+            "CMPUNLOCKER-FLR: POST_DISPLAY gates={:08x?} ctrl_disp={:08x} stat_disp={:08x} ctrl_head={:08x} stat_head={:08x} pdisp={:08x} lcap={:08x}\n",
-+            gates,
-+            io.mmio.read32(0x0002_1804),
-+            io.mmio.read32(0x0002_1c04),
-+            io.mmio.read32(0x0002_1808),
-+            io.mmio.read32(0x0002_1c08),
-+            io.mmio.read32(0x0061_0000),
-+            io.mmio.read32(0x0008_8084),
-+        ));
-+        // Experimental: gates DEBUGCTRL/FLOORSWEEP were kept open across the
-+        // FLR, so try re-clearing the display fuse shadows and re-running the
-+        // TU116 DispPLL/UPHY/PDISP bring-up after the reset.
-+        let _ = crate::fuse::post_flr_display(pci, &mut io.mmio, output);
++        ))?;
++        if !flr_ok {
++            return Err(Status::DEVICE_ERROR);
++        }
 +    }
      Ok(())
  }
  
-@@ -511,17 +566,13 @@ fn prepare_and_execute(
+@@ -511,17 +588,13 @@ fn prepare_and_execute(
      let mut payload = Dma::allocate(slots, metadata::PAYLOAD_BYTES)?;
      payload.copy(image.payload);
      if let Some(profile) = fuse_profile {
@@ -703,7 +857,7 @@ index f99d824..c5320bd 100644
      payload.map_iommu(iommu, false)?;
      io.flush();
 diff --git a/windows/efi-rust/core/src/fuse.rs b/windows/efi-rust/core/src/fuse.rs
-index 331cb40..b7a7e50 100644
+index 331cb40..b84fc84 100644
 --- a/windows/efi-rust/core/src/fuse.rs
 +++ b/windows/efi-rust/core/src/fuse.rs
 @@ -57,6 +57,11 @@ pub const FUSE_CTRL_OPT_TPC_GPC0: u32 = 0x0002_1838;
@@ -759,7 +913,7 @@ index 331cb40..b7a7e50 100644
  }
  
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-@@ -419,6 +449,19 @@ impl<T: Io> MmioIo for PcieMmio<'_, T> {
+@@ -419,9 +449,24 @@ impl<T: Io> MmioIo for PcieMmio<'_, T> {
      }
  }
  
@@ -779,14 +933,21 @@ index 331cb40..b7a7e50 100644
  pub fn restore_gates(
      io: &mut impl MmioIo,
      snapshot: &GateSnapshot,
-@@ -445,6 +488,19 @@ pub fn restore_gates(
++    preserve_display_gates: bool,
++    preserve_policy_gates: bool,
+ ) -> ([GateReport; GATE_COUNT], bool) {
+     let mut reports = [GateReport {
+         before: 0,
+@@ -445,6 +490,21 @@ pub fn restore_gates(
              };
              continue;
          }
 +        // Experimental TU116 post-FLR display re-init: keep DEBUGCTRL_PLM
 +        // (0x210e0) and FLOORSWEEP_PLM (0x210dc) open across the post-fuse FLR
 +        // so the display fuse shadows can be re-cleared and PDISP re-woken.
-+        if gate.addr == 0x0002_10e0 || gate.addr == 0x0002_10dc {
++        if (preserve_policy_gates && (gate.addr == 0x0008_8ab4 || gate.addr == 0x0008_e1b0))
++            || (preserve_display_gates && (gate.addr == 0x0002_10e0 || gate.addr == 0x0002_10dc))
++        {
 +            reports[index] = GateReport {
 +                before,
 +                post: got,
@@ -799,12 +960,65 @@ index 331cb40..b7a7e50 100644
          if gate_open(got) {
              io.write32(gate.addr, restore);
              let after = io.read32(gate.addr);
-@@ -645,6 +701,19 @@ pub fn run(
+@@ -485,7 +545,7 @@ pub fn recover_gates(
+     if !bar_ready(io.read32(0)) {
+         return None;
+     }
+-    let (reports, _) = restore_gates(io, snapshot);
++    let (reports, _) = restore_gates(io, snapshot, false, false);
+     Some(reports)
+ }
+ 
+@@ -527,6 +587,7 @@ pub struct Report {
+     pub xp0: u32,
+     pub gpu_tls_set: bool,
+     pub port_tls_set: bool,
++    pub gen3_retrain_ok: bool,
+     pub gates: [GateReport; GATE_COUNT],
+     pub display: DisplayProbeReport,
+ }
+@@ -613,6 +674,35 @@ fn seed_tls_gen3(io: &mut impl Io, device: Device, cap: u8, require_port_gen3: b
+     io.config_write16(device, cap + 0x30, wanted)
+ }
+ 
++/// Trigger a PCIe link retrain (Link Control Retrain Link bit) and poll Link
++/// Status until the link reaches Gen3 (speed >= 3).  Target Link Speed (TLS=3)
++/// must already be programmed on both ends.  Best-effort: on timeout the link
++/// stays at whatever speed it trained to and Windows RM fallback still applies.
++fn retrain_gen3(io: &mut impl Io, device: Device, cap: u8) -> bool {
++    let lcap = io.config_read(device, cap + 0x0c);
++    if lcap == u32::MAX || (lcap & 0xf) < 3 {
++        return false;
++    }
++    let dw = io.config_read(device, cap + 0x10);
++    if dw == u32::MAX {
++        return false;
++    }
++    let ctl = (dw & 0xffff) as u16;
++    io.config_write16(device, cap + 0x10, ctl | 0x0020);
++    for _ in 0..60 {
++        io.delay_us(10_000);
++        let now = io.config_read(device, cap + 0x10);
++        if now == u32::MAX {
++            continue;
++        }
++        let sta = ((now >> 16) & 0xffff) as u16;
++        if (sta & 0xf) >= 3 {
++            return true;
++        }
++    }
++    false
++}
++
+ fn check_native_full(io: &mut impl ReadIo) -> Result<(), Error> {
+     if !bar_ready(io.mmio_read(0)) {
+         return Err(Error::NativeState);
+@@ -645,6 +735,21 @@ pub fn run(
      snapshot: &GateSnapshot,
      shadows: &mut [u32; FUSE_SHADOW_COUNT],
      devid_swap: bool,
 +) -> Report {
-+    run_with_tpc(io, snapshot, shadows, devid_swap, true)
++    run_with_tpc(io, snapshot, shadows, devid_swap, true, false, false)
 +}
 +
 +/// Same as `run`, with the optional TPC/SM core unlock (开核) switch.
@@ -816,14 +1030,26 @@ index 331cb40..b7a7e50 100644
 +    shadows: &mut [u32; FUSE_SHADOW_COUNT],
 +    devid_swap: bool,
 +    tpc_unlock: bool,
++    gen3_stage: bool,
++    gen3_policy: bool,
  ) -> Report {
      let mut report = Report {
          result: Ok(()),
-@@ -680,7 +749,14 @@ pub fn run(
+@@ -670,6 +775,7 @@ pub fn run(
+         xp0: 0,
+         gpu_tls_set: false,
+         port_tls_set: false,
++        gen3_retrain_ok: false,
+         gates: [GateReport {
+             before: 0,
+             post: 0,
+@@ -680,9 +786,18 @@ pub fn run(
          display: DisplayProbeReport::default(),
      };
  
 -    let work_result = execute_body(io, shadows, devid_swap, snapshot.profile, &mut report);
+-
+-    let (gates, gates_ok) = restore_gates(&mut PcieMmio(io), snapshot);
 +    let work_result = execute_body(
 +        io,
 +        shadows,
@@ -831,11 +1057,15 @@ index 331cb40..b7a7e50 100644
 +        tpc_unlock,
 +        snapshot.profile,
 +        &mut report,
++        gen3_stage,
++        gen3_policy,
 +    );
- 
-     let (gates, gates_ok) = restore_gates(&mut PcieMmio(io), snapshot);
++
++    let (gates, gates_ok) = restore_gates(&mut PcieMmio(io), snapshot, !gen3_stage, gen3_stage);
      report.gates = gates;
-@@ -713,7 +789,7 @@ pub fn run(
+     if report.display.ran {
+         report.display.post_gates = display::capture(io);
+@@ -713,7 +828,7 @@ pub fn run(
      report.lcap2 = io.mmio_read(XVE_LINK_CAP2);
      report.vsec = io.mmio_read(XVE_VSEC_DEVICE);
      report.xp0 = io.mmio_read(XP3G_STATUS0);
@@ -844,15 +1074,19 @@ index 331cb40..b7a7e50 100644
      {
          report.result = Err(Error::CapabilityNotPersistent);
          return report;
-@@ -733,6 +809,7 @@ fn execute_body(
+@@ -733,8 +848,11 @@ fn execute_body(
      io: &mut impl Io,
      shadows: &mut [u32; FUSE_SHADOW_COUNT],
      devid_swap: bool,
 +    tpc_unlock: bool,
      profile: Profile,
      report: &mut Report,
++    gen3_stage: bool,
++    gen3_policy: bool,
  ) -> Result<(), Error> {
-@@ -766,11 +843,12 @@ fn execute_body(
+     const TPC_REGS: [(u32, u32, u32, u32, u32); TU106_GPC_COUNT] = [
+         (
+@@ -766,11 +884,12 @@ fn execute_body(
      report.wdata = wdata;
  
      if !bar_ready(io.mmio_read(0))
@@ -866,7 +1100,7 @@ index 331cb40..b7a7e50 100644
              .all(|g| gate_open(io.mmio_read(g.addr)))
          || poison(ctrl)
          || (ctrl & FUSE_CTRL_STATE_MASK) != FUSE_CTRL_STATE_IDLE
-@@ -803,6 +881,13 @@ fn execute_body(
+@@ -803,6 +922,13 @@ fn execute_body(
              || off == FUSE_OPT_TPC_GPC0_DISABLE
              || off == FUSE_OPT_TPC_GPC1_DISABLE
              || off == FUSE_OPT_TPC_GPC2_DISABLE
@@ -880,7 +1114,7 @@ index 331cb40..b7a7e50 100644
              || (devid_swap
                  && (off == FUSE_OPT_DEVID_SW_OVR_DIS
                      || off == FUSE_OPT_PCIE_DEVIDA
-@@ -830,21 +915,32 @@ fn execute_body(
+@@ -830,21 +956,32 @@ fn execute_body(
      for index in 0..FUSE_OPT_SM_SPEED_SELECT_COUNT as u32 {
          io.mmio_write(FUSE_OPT_SM_SPEED_SELECT_START + index * 4, 0);
      }
@@ -927,7 +1161,7 @@ index 331cb40..b7a7e50 100644
          }
      }
      io.delay_us(100);
-@@ -921,12 +1017,21 @@ fn execute_body(
+@@ -921,12 +1058,21 @@ fn execute_body(
          return Err(Error::ShadowVerify);
      }
  
@@ -936,7 +1170,7 @@ index 331cb40..b7a7e50 100644
 +    // PDISP, run TU116 DispPLL/SW_SYS_CAP/UPHY/HPD/AUX while the volatile fuse
 +    // shadows are live. Never writes FUSE_WDATA or programs fuses.
 +    let boot0 = io.mmio_read(0);
-+    if ((boot0 >> 20) & 0x1ff) == 0x168 {
++    if !gen3_stage && ((boot0 >> 20) & 0x1ff) == 0x168 {
 +        let _ = display::run_tu116(io, &mut report.display);
 +    }
 +
@@ -944,13 +1178,14 @@ index 331cb40..b7a7e50 100644
      // fuse-shadow verification and before PCIe policy handoff; it never writes
      // FUSE_WDATA or issues a permanent fuse-programming command.
      let matching_swap = profile.expected_swap() == Some((report.active_devid, active_sms));
-     if profile == Profile::AsusDisplay || matching_swap {
+-    if profile == Profile::AsusDisplay || matching_swap {
 -        if (!devid_swap && xve_id != crate::pci::CMP40_ID)
++    if !gen3_stage && (profile == Profile::AsusDisplay || matching_swap) {
 +        if (!devid_swap && !crate::pci::is_target_identity(xve_id))
              || io.config_read(Device::Gpu, 0) != xve_id
          {
              return Err(Error::ShadowVerify);
-@@ -937,36 +1042,41 @@ fn execute_body(
+@@ -937,36 +1083,57 @@ fn execute_body(
          display::run(io, &mut report.display)?;
      }
  
@@ -979,15 +1214,22 @@ index 331cb40..b7a7e50 100644
 -        (target_devida << 16) | 0x10de
 -    } else {
 -        crate::pci::CMP40_ID
--    };
++    // Gen3 policy/TLS host stage: runs in the EFI Gen3 stage (its 4-gate payload
++    // opens XVE_B_PLM / XP3G_PLM0) and again in the display stage when GEN3.CFG=1
++    // and those two gates were left open by stage 1 (stage 2's own Booter run
++    // resets the volatile policy). If the gates are closed the stage is skipped.
++    let xve_gates_open = {
++        // An OPEN gate reads back 0xffffffff, which bad() also treats as poison;
++        // compare the raw values directly instead.
++        let a = io.mmio_read(0x0008_8ab4);
++        let b = io.mmio_read(0x0008_e1b0);
++        a == 0xffff_ffff && b == 0xffff_ffff
+     };
 -    if let Ok(port) = pcie::discover(io, expected_id) {
 -        let port_dev = Device::Port(port.bridge);
 -        if let Some(port_cap) = pcie_cap_offset(io, port_dev) {
 -            report.port_tls_set = seed_tls_gen3(io, port_dev, port_cap, true);
-+    // EXPERIMENTAL plmclean: skip the Gen3 policy/TLS host stage (XVE_B_PLM /
-+    // XP3G_PLM0 are not opened by the custom 2-gate payload) so the tunnel
-+    // writes cannot fault and only the display/fuse gates are required.
-+    if false {
++    if gen3_policy && (gen3_stage || xve_gates_open) {
 +        let hier = io.mmio_read(XVE_VSEC_HIERARCHY);
 +        let cya = io.mmio_read(XP_PL_CYA0);
 +        let cfg = io.mmio_read(XP_LINK_CFG0);
@@ -1018,6 +1260,14 @@ index 331cb40..b7a7e50 100644
 +            let port_dev = Device::Port(port.bridge);
 +            if let Some(port_cap) = pcie_cap_offset(io, port_dev) {
 +                report.port_tls_set = seed_tls_gen3(io, port_dev, port_cap, true);
++                if report.port_tls_set {
++                    report.gen3_retrain_ok = retrain_gen3(io, port_dev, port_cap);
++                }
++                if !report.gen3_retrain_ok {
++                    if let Some(gpu_cap) = pcie_cap_offset(io, Device::Gpu) {
++                        report.gen3_retrain_ok = retrain_gen3(io, Device::Gpu, gpu_cap);
++                    }
++                }
 +            }
          }
      }

@@ -26,7 +26,13 @@ param(
     [string]$InstallDir = 'C:\ProgramData\cmp-display',
     [switch]$SkipVerify,
     [switch]$TpcUnlock,
-    [switch]$NoTpcUnlock
+    [switch]$NoTpcUnlock,
+    [switch]$Rebar,
+    [switch]$NoRebar,
+    [switch]$SignEfi,
+    [switch]$NoSignEfi,
+    [switch]$NoEfiGen3,
+    [switch]$NoPowerTweaks
 )
 $ErrorActionPreference = 'Stop'
 
@@ -37,7 +43,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 
 $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
-$EfiSha = 'F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3'
+$EfiSha = '39A16E719B22840E225E7882508EA6D2B92443248935D1DBEDD0E1674379291E'
 $VbiosSha = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
 
 function Find-Python {
@@ -78,11 +84,53 @@ if (-not (Test-Path "$EspDrive\")) {
 if (-not (Test-Path "$EspDrive\")) { throw "ESP drive $EspDrive not accessible" }
 try {
 New-Item -ItemType Directory -Force -Path "$EspDrive\EFI\30HX" | Out-Null
+# The same EFI binary is copied twice: BOOTX64.EFI (stage 1: EFI Gen3 stage when
+# GEN3.CFG=1, otherwise directly the display stage) and DISPLAY.EFI (stage 2:
+# display unlock + Windows handoff, always display stage by own-path check).
 Copy-Item -LiteralPath $EfiPath -Destination "$EspDrive\EFI\30HX\BOOTX64.EFI" -Force
+Copy-Item -LiteralPath $EfiPath -Destination "$EspDrive\EFI\30HX\DISPLAY.EFI" -Force
 $gotEfi = (Get-FileHash "$EspDrive\EFI\30HX\BOOTX64.EFI" -Algorithm SHA256).Hash
-Write-Host ("[+] EFI  -> {0}\EFI\30HX\BOOTX64.EFI  len={1} sha256={2}" -f $EspDrive, (Get-Item "$EspDrive\EFI\30HX\BOOTX64.EFI").Length, $gotEfi)
+Write-Host ("[+] EFI  -> {0}\EFI\30HX\BOOTX64.EFI + DISPLAY.EFI  len={1} sha256={2}" -f $EspDrive, (Get-Item "$EspDrive\EFI\30HX\BOOTX64.EFI").Length, $gotEfi)
 if ($gotEfi -ne $EfiSha) {
     Write-Warning "EFI SHA-256 differs from the tested build ($EfiSha); continuing with your local build."
+}
+
+# 1a. Optional Secure Boot self-signing (default OFF).  Signs the ESP EFI with a
+#     self-signed code-signing certificate kept in LocalMachine\My
+#     (CN=CMP30HX-EFI-SelfSign) and exports the public cert to
+#     C:\ProgramData\cmp-display\CMP30HX-SB.cer.  Firmware Secure Boot only
+#     accepts the signed EFI after the user appends this .cer to Authorized
+#     Signatures (db) in BIOS Key Management (manual step; may need to clear
+#     the PK / enter Setup Mode first).  The certificate is reused on
+#     re-sign, so the BIOS enrollment survives EFI updates.
+$signTmp = "$EspDrive\EFI\30HX\BOOTX64.EFI.tmp_sign"
+if ($SignEfi -and -not $NoSignEfi) {
+    try {
+        $certSubject = 'CN=CMP30HX-EFI-SelfSign'
+        $cert = Get-ChildItem Cert:\LocalMachine\My -ErrorAction SilentlyContinue | Where-Object { $_.Subject -eq $certSubject -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30) } | Sort-Object NotAfter -Descending | Select-Object -First 1
+        if (-not $cert) {
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $certSubject -CertStoreLocation 'Cert:\LocalMachine\My' -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(10)
+        }
+        $cerPath = Join-Path $InstallDir 'CMP30HX-SB.cer'
+        Export-Certificate -Cert $cert -FilePath $cerPath -Type CERT -Force | Out-Null
+        foreach ($efiName in 'BOOTX64.EFI', 'DISPLAY.EFI') {
+            $efiOnEsp = "$EspDrive\EFI\30HX\$efiName"
+            $signTmp = "$efiOnEsp.tmp_sign"
+            Copy-Item -LiteralPath $efiOnEsp -Destination $signTmp -Force
+            $sigRes = Set-AuthenticodeSignature -FilePath $signTmp -Certificate $cert -HashAlgorithm SHA256 -ErrorAction Stop
+            if (-not $sigRes -or -not $sigRes.SignerCertificate) { throw ('Set-AuthenticodeSignature failed: ' + $(if ($sigRes) { $sigRes.Status } else { 'no result' })) }
+            Move-Item -LiteralPath $signTmp -Destination $efiOnEsp -Force
+        }
+        Write-Host ("[+] Secure Boot self-sign: ON  EFI signed with {0} (thumbprint {1})" -f $cert.Subject, $cert.Thumbprint)
+        Write-Host ("    public cert -> {0}" -f $cerPath)
+        Write-Host '    Manual step: BIOS -> Key Management -> Secure Boot -> Authorized Signatures (db) -> Append this .cer, then enable Secure Boot.'
+        Write-Host '    (If the db menu is greyed out, clear the PK / enter Setup Mode first; menu names vary by motherboard.)'
+    } catch {
+        if (Test-Path -LiteralPath $signTmp) { Remove-Item -LiteralPath $signTmp -Force -ErrorAction SilentlyContinue }
+        throw ('Secure Boot self-sign failed: ' + $_.Exception.Message)
+    }
+} else {
+    Write-Host '[+] Secure Boot self-sign: OFF  (EFI is unsigned; keep Secure Boot disabled in BIOS)'
 }
 
 # 1b. TPC/SM core-unlock option (开核): EFI policy file \EFI\40HX\TPC.CFG.
@@ -99,6 +147,35 @@ if ($TpcUnlock -and -not $NoTpcUnlock) {
 } else {
     [IO.File]::WriteAllText($tpcCfg, "CMP30HX_TPC_UNLOCK_V1=0`n", [Text.Encoding]::ASCII)
     Write-Host '[+] TPC/SM core unlock (开核): OFF  (EFI\40HX\TPC.CFG=0, default stock 22 SM)'
+}
+
+# 1c. Optional 8 GiB ReBAR (experimental, default OFF): EFI policy file
+#     \EFI\40HX\REBAR.CFG.  "CMP40HX_REBAR_V1=1" lets the EFI relocate BAR1
+#     to an 8 GiB-aligned 64-bit MMIO window (needs BIOS Above 4G Decoding and
+#     a free 8 GiB-aligned MMIO span; otherwise the EFI logs SKIPPED and keeps
+#     the stock BARs).  Default (no switch) = OFF (REBAR.CFG=0).  -Rebar opts
+#     in; -NoRebar wins if both are given.
+$rebarCfg = Join-Path $policyDir 'REBAR.CFG'
+if ($Rebar -and -not $NoRebar) {
+    [IO.File]::WriteAllText($rebarCfg, "CMP40HX_REBAR_V1=1`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] ReBAR 8 GiB (experimental): ON   (EFI\40HX\REBAR.CFG=1, opted in)'
+} else {
+    [IO.File]::WriteAllText($rebarCfg, "CMP40HX_REBAR_V1=0`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] ReBAR 8 GiB (experimental): OFF  (EFI\40HX\REBAR.CFG=0, default)'
+}
+
+# 1d. EFI-stage Gen3 (default ON): policy file \EFI\40HX\GEN3.CFG.
+#     "CMP40HX_EFI_GEN3_V1=1": BOOTX64.EFI runs as stage 1 (4-gate Gen3
+#     policy/TLS + post-FLR) and chains to \EFI\30HX\DISPLAY.EFI (stage 2:
+#     display unlock, then Windows).  "=0" (-NoEfiGen3): BOOTX64.EFI runs the
+#     display stage directly; Gen3 then only via the Windows CMP30HX-Gen3Speed task.
+$gen3Cfg = Join-Path $policyDir 'GEN3.CFG'
+if (-not $NoEfiGen3) {
+    [IO.File]::WriteAllText($gen3Cfg, "CMP40HX_EFI_GEN3_V1=1`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] EFI Gen3 stage (2-stage boot): ON   (EFI\40HX\GEN3.CFG=1 -> DISPLAY.EFI -> Windows)'
+} else {
+    [IO.File]::WriteAllText($gen3Cfg, "CMP40HX_EFI_GEN3_V1=0`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] EFI Gen3 stage (2-stage boot): OFF  (EFI\40HX\GEN3.CFG=0; Gen3 via Windows task only)'
 }
 
 # 2. Build the software VBIOS override.
@@ -152,7 +229,7 @@ foreach ($n in 'DevicesConnected', 'RmDisableGsp', 'RmDisableDisplay', 'EdidLock
 Write-Host "[+] registry profile applied under $short"
 
 # 4. Install helper scripts and the SYSTEM startup task.
-foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py', 'performance_mode.ps1', 'check_and_fix.ps1') {
+foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py', 'performance_mode.ps1', 'bench_gpu.py', 'set_pcie_gen.ps1', 'check_and_fix.ps1') {
     Copy-Item -LiteralPath (Join-Path $here $f) -Destination (Join-Path $InstallDir $f) -Force
 }
 $taskName = 'CMP30HX-DisplayBootNext'
@@ -186,12 +263,16 @@ if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
     # is Gen2-limited, CMP30HX-Gen3Set.exe fails fast with a clear message in
     # gen3-set.log; a link that came up at Gen2 is bounced via Gen1 first.
     $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
+    # Four triggers (same action/args): boot, boot+45s delayed retry, logon+15s
+    # and logon+60s delayed retry, so a slow boot or a link drop after logon still
+    # gets another chance (default MultipleInstances=IgnoreNew skips overlapping runs).
     $gen3Trigger = New-ScheduledTaskTrigger -AtStartup
-    $gen3Logon = New-ScheduledTaskTrigger -AtLogOn
-    $gen3Logon.Delay = 'PT15S'
+    $gen3Trigger2 = New-ScheduledTaskTrigger -AtStartup; $gen3Trigger2.Delay = 'PT45S'
+    $gen3Logon = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon.Delay = 'PT15S'
+    $gen3Logon2 = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon2.Delay = 'PT60S'
     $gen3Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3Logon) -Principal $gen3Principal -Settings $gen3Settings -Force `
+    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3Trigger2, $gen3Logon, $gen3Logon2) -Principal $gen3Principal -Settings $gen3Settings -Force `
         -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3)' | Out-Null
     Write-Host "[+] scheduled task registered: $gen3Task"
 } else {
@@ -202,6 +283,66 @@ $oldGen3 = Get-ScheduledTask -TaskName 'CMP30HX-PCIe-Speed' -ErrorAction Silentl
 if ($oldGen3 -and $oldGen3.State -ne 'Disabled') {
     Disable-ScheduledTask -TaskName 'CMP30HX-PCIe-Speed' -ErrorAction SilentlyContinue | Out-Null
     Write-Host '[+] old task CMP30HX-PCIe-Speed disabled (replaced by CMP30HX-Gen3Speed)'
+}
+
+# 4c. Power tweaks for Gen3 stability (default ON; -NoPowerTweaks opts out).
+#     Disable Fast Startup (HiberbootEnabled=0) and PCIe ASPM (AC/DC = 0) so a
+#     shutdown/hibernate resume or ASPM power saving does not drop the link back
+#     to Gen1/Gen2.  The pre-install values are saved once (kept across
+#     re-installs) to power-before-unlock.json and restored by
+#     uninstall_display.ps1 (or by re-running with -NoPowerTweaks).
+$powerBackup = Join-Path $InstallDir 'power-before-unlock.json'
+$hibKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+function Get-AspmIndex {
+    param([string]$Kind)
+    try {
+        $q = (& "$env:SystemRoot\System32\powercfg.exe" /query SCHEME_CURRENT SUB_PCIEXPRESS ASPM 2>$null | Out-String)
+        if ($Kind -eq 'AC') { $pat = '(?:当前交流电源设置索引|Current AC Power Setting Index)\s*[:：]\s*0x([0-9a-fA-F]+)' }
+        else { $pat = '(?:当前直流电源设置索引|Current DC Power Setting Index)\s*[:：]\s*0x([0-9a-fA-F]+)' }
+        $m = [regex]::Match($q, $pat)
+        if ($m.Success) { return [int64][Convert]::ToInt64($m.Groups[1].Value, 16) }
+    } catch { }
+    return $null
+}
+function Restore-PowerTweaks {
+    if (-not (Test-Path -LiteralPath $powerBackup)) { return $false }
+    try {
+        $b = Get-Content -LiteralPath $powerBackup -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($b.HiberbootPresent -eq $true) {
+            Set-ItemProperty -Path $hibKey -Name 'HiberbootEnabled' -Value ([int]$b.HiberbootEnabled) -Type DWord -ErrorAction SilentlyContinue
+        } elseif ($b.HiberbootPresent -eq $false) {
+            Remove-ItemProperty -Path $hibKey -Name 'HiberbootEnabled' -ErrorAction SilentlyContinue
+        }
+        if ($b.AspmCaptured -eq $true) {
+            if ($null -ne $b.AspmAc) { & "$env:SystemRoot\System32\powercfg.exe" /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM ([string][int]$b.AspmAc) 2>$null | Out-Null }
+            if ($null -ne $b.AspmDc) { & "$env:SystemRoot\System32\powercfg.exe" /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM ([string][int]$b.AspmDc) 2>$null | Out-Null }
+            & "$env:SystemRoot\System32\powercfg.exe" /setactive SCHEME_CURRENT 2>$null | Out-Null
+        }
+        Write-Host ("[+] power tweaks restored from {0} (HiberbootEnabled={1}, ASPM AC={2}/DC={3})" -f $powerBackup, $b.HiberbootEnabled, $b.AspmAc, $b.AspmDc)
+        return $true
+    } catch { Write-Warning ('restore power tweaks failed: ' + $_.Exception.Message); return $false }
+}
+if ($NoPowerTweaks) {
+    if (-not (Restore-PowerTweaks)) { Write-Host '[+] power tweaks: OFF  (-NoPowerTweaks; Fast Startup / PCIe ASPM left unchanged)' }
+} else {
+    if (-not (Test-Path -LiteralPath $powerBackup)) {
+        $hp = $false; $hv = $null
+        $curP = Get-ItemProperty -Path $hibKey -Name 'HiberbootEnabled' -ErrorAction SilentlyContinue
+        if ($null -ne $curP -and $null -ne $curP.HiberbootEnabled) { $hp = $true; $hv = [int]$curP.HiberbootEnabled }
+        $aspAc = Get-AspmIndex 'AC'; $aspDc = Get-AspmIndex 'DC'
+        $pb = [ordered]@{ HiberbootPresent = $hp; HiberbootEnabled = $hv; AspmCaptured = (($null -ne $aspAc) -or ($null -ne $aspDc)); AspmAc = $aspAc; AspmDc = $aspDc; CapturedAt = (Get-Date).ToString('o') }
+        ($pb | ConvertTo-Json) | Set-Content -LiteralPath $powerBackup -Encoding UTF8
+        Write-Host ("[+] power backup saved: {0} (HiberbootEnabled={1}, ASPM AC={2}/DC={3})" -f $powerBackup, $hv, $aspAc, $aspDc)
+    } else {
+        Write-Host ("[+] power backup already exists (pre-install state kept): {0}" -f $powerBackup)
+    }
+    try {
+        Set-ItemProperty -Path $hibKey -Name 'HiberbootEnabled' -Value 0 -Type DWord -ErrorAction Stop
+        & "$env:SystemRoot\System32\powercfg.exe" /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null | Out-Null
+        & "$env:SystemRoot\System32\powercfg.exe" /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null | Out-Null
+        & "$env:SystemRoot\System32\powercfg.exe" /setactive SCHEME_CURRENT 2>$null | Out-Null
+        Write-Host '[+] power tweaks: Fast Startup disabled (HiberbootEnabled=0) and PCIe ASPM Off (AC/DC=0)'
+    } catch { Write-Warning ('apply power tweaks failed (not fatal): ' + $_.Exception.Message) }
 }
 
 # 5. Arm BootNext for the next boot.
@@ -232,6 +373,10 @@ Write-Host '  * The startup task re-arms BootNext each boot; BootOrder keeps Win
 Write-Host '  * If the newest EFI log has no HANDOFF_READY, the task skips arming BootNext (no boot loop);'
 Write-Host '    after fixing the EFI run "python C:\ProgramData\cmp-display\display_bootnext_arm.py" manually.'
 Write-Host '  * After the reboot run: powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1'
+if ($Rebar -and -not $NoRebar) { Write-Host '  * ReBAR 8 GiB requested (EFI\40HX\REBAR.CFG=1): needs BIOS Above 4G Decoding and a free' ; Write-Host '    8 GiB-aligned MMIO window; run Check-And-Fix.cmd / bench_gpu.py after reboot to see BAR1.' }
+if ($SignEfi -and -not $NoSignEfi) { Write-Host '  * Secure Boot self-sign requested: append C:\ProgramData\cmp-display\CMP30HX-SB.cer to BIOS' ; Write-Host '    Key Management -> Authorized Signatures (db) before enabling Secure Boot.' }
+if (-not $NoEfiGen3) { Write-Host '  * EFI Gen3 stage enabled: BOOTX64.EFI (Gen3 policy/TLS + post-Gen3 FLR) chains to DISPLAY.EFI' ; Write-Host '    (display unlock, NOFLR) which then chainloads Windows.' }
+if ($NoPowerTweaks) { Write-Host '  * Power tweaks: OFF (-NoPowerTweaks); Fast Startup / PCIe ASPM left unchanged.' } else { Write-Host '  * Power tweaks: Fast Startup disabled and PCIe ASPM Off (saved in power-before-unlock.json; uninstall restores them).' }
 Write-Host 'Rollback: run uninstall_display.ps1 (elevated), then reboot.'
 } finally {
     if ($espAdded) {

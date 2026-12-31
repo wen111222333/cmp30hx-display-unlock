@@ -2,7 +2,7 @@
 
 面向 NVIDIA CMP 30HX（TU116，PCI 设备 ID `10de:2189`，6 GiB）的纯软件显示输出解锁项目：点亮 DP / DVI 输出、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核，并提供从安装到还原的一键工具。不刷写 VBIOS、不写熔丝、不改 `nvlddmkm.sys`。
 
-- **一键安装器（Windows）** — `CMP30HX-Setup.exe`：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”可选项和“恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
+- **一键安装器（Windows）** — `CMP30HX-Setup.exe`：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”、“ReBAR（实验性）”、“Secure Boot 自签（高级）”和“EFI Gen3 阶段（默认开）”可选项和“恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
 - **显示解锁** — 开机前由 EFI（`\EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子；Windows 通过注册表 `vbios` 覆盖补回被矿卡 VBIOS 删空的显示表，驱动点亮 30HX 的 DP 口。EFI 构建见 [`efi/README.md`](efi/README.md)，VBIOS 补丁见 [`vbios/README.md`](vbios/README.md)。
 - **PCIe Gen3** — 开机任务 `CMP30HX-Gen3Speed` 调用 `CMP30HX-Gen3Set.exe`，经 RM `BUS_SET_PCIE_SPEED(3)` 把链路从 Gen1/Gen2 切到 Gen3 x16。见 [`tools/gen3set/README.md`](tools/gen3set/README.md)。
 - **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可能可直接用（未逐一实测）。
@@ -13,6 +13,12 @@
 - **PCIe Gen3 x16** — 修正了 EFI 交接后链路停在 Gen1/Gen2 的问题，开机自动训练到 8.0 GT/s。
 - **TPC/SM 开核（可选，默认关）** — 把 22 个 SM 解锁到 24 个；需用户勾选或显式传参才会开启。
 - **闪屏修复（只补显示表）** — VBIOS 补丁只改显示表，不改 DP `before_lt` 脚本、PROG 时钟项和 P-State 时钟；改掉时钟表**可能**在 120 / 144 Hz 引发偶发闪屏（单卡 A/B 观察，证据有限）。
+- **视频引擎（NVDEC / NVENC）** — EFI 解锁时同时清掉 NVDEC / NVENC / VIDEO 的禁用熔丝影子（与 GTX 1660 SUPER 一致，无需单独开关；只确认了用户态 `nvcuvid.dll` / `nvEncodeAPI64.dll` 存在和 EFI 清理路径，未做硬件转码实测）。
+- **ReBAR 8 GiB（可选，默认关，实验性）** — 勾选后写 `\EFI\40HX\REBAR.CFG=1`，EFI 在交接前把 BAR1 重定位到 8 GiB 对齐的 64 位 MMIO 窗口；需要 BIOS 打开 Above 4G Decoding 并留出 8 GiB 对齐的空闲窗口，否则 EFI 会跳过并保留原 BAR。测试机（H81M-E33）未实测生效。
+- **EFI 阶段 Gen3（默认开启）** — 两级 EFI：`\EFI\30HX\BOOTX64.EFI` 作为 Gen3 阶段（4 门负载开 DEBUGCTRL / FLOORSWEEP / XVE_B / XP3G，EFI 侧重写 Gen3 策略/TLS（GPU + 根端口 `LnkCtl2.TLS=3`，并置根端口 Retrain 位等链路重训，本机日志 `retrain=false`），做 post-Gen3 FLR 清掉 FWSEC/Booter/WPR2 残留；只把 XVE_B / XP3G 两个策略门留着不关），然后链到 `\EFI\30HX\DISPLAY.EFI`（同一 EFI 文件，按自身路径强制走显示阶段：显示解锁后、在门还开着时**再写一次 Gen3 策略/TLS**（因为显示阶段的 Booter 会把易失策略重置回 Gen2），最后 5 写清理 + NOFLR 交接进 Windows）。策略文件 `\EFI\40HX\GEN3.CFG`（默认 `CMP40HX_EFI_GEN3_V1=1`；`-NoEfiGen3` / GUI 取消勾选写 `=0`，退回单 EFI，只靠 Windows 任务设 Gen3）。在 RM 只报 Gen1/Gen2 的板子上也能在 UEFI 阶段拿到 Gen3（与第三方 Gen3 EFI 同一思路）。
+- **PCIe Gen2 / Gen3 可切换** — Windows 任务 `CMP30HX-Gen3Speed` 仍保留（校验 / EFI Gen3 未开或没生效时兜底；默认 Gen3，失败回退 Gen2）；`scripts\set_pcie_gen.ps1 -Gen 2` 可切到只用 Gen2（从 Gen3 降级需重启生效）。任务有 **4 个触发器**（开机、开机+45s、登录+15s、登录+60s，同一参数），覆盖慢启动和登录后掉速；安装器默认关闭**快速启动**（`HiberbootEnabled=0`）和 **PCIe ASPM**（AC/DC=0），原值首次保存到 `C:\ProgramData\cmp-display\power-before-unlock.json`，卸载或 `-NoPowerTweaks` 时恢复。
+- **跑分 / 自检** — `verify_display.ps1`（显示 + Gen3 带宽）与 `scripts/bench_gpu.py`（FP32 跑分、负载频率/功耗、媒体 DLL、BAR1/ReBAR 状态）。
+- **Secure Boot 自签（可选，默认关闭，高级）** — 勾选后安装器生成自签代码签名证书（`CN=CMP30HX-EFI-SelfSign`，保存在本地计算机个人证书存储）并给 ESP 上的显示 EFI 签名，公钥导出到 `C:\ProgramData\cmp-display\CMP30HX-SB.cer`；仍需自己进 BIOS 的 Key Management → Secure Boot → Authorized Signatures (db) → Append 追加该证书，之后才能开启 Secure Boot。**不会自动改 BIOS 的 Secure Boot 开关**。
 - 全程不写 SPI 闪存、不写 OTP 熔丝；卸载脚本移除 EFI、启动项、计划任务与注册表设置，重启即回到未解锁状态。
 
 ## 验证结果
@@ -50,8 +56,11 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ### 界面选项
 
-- **开始安装**（左下角）— 打开安装器后不会自动开始安装；确认右上角“开核”选项后点它开始。只想要卸载的话，打开后直接点右下角“恢复原状（卸载）”即可，不用先安装一遍（`--uninstall` / `--resume` / 拖入 `.rom` 启动时才会自动开始）。
+- **开始安装**（左下角）— 打开安装器后不会自动开始安装；确认右上角“开核”/“ReBAR”/“Secure Boot”/“EFI Gen3”选项后点它开始。只想要卸载的话，打开后直接点右下角“恢复原状（卸载）”即可，不用先安装一遍（`--uninstall` / `--resume` / 拖入 `.rom` 启动时才会自动开始）。
 - **开核：同时解锁 TPC/SM**（右上角，默认不勾选）— 默认按原厂 22 SM 安装。勾选后会在安装前弹出“开核提醒”；点“否”本次仍按 22 SM 安装。开核可能带来功耗/温度升高、跑分变低或个别卡不稳定。
+- **ReBAR：8 GiB（实验性）**（右上角，默认不勾选）— 勾选后会在安装前弹出“ReBAR 提醒”；需要 BIOS 打开 Above 4G Decoding 并留出 8 GiB 对齐的空闲 MMIO 空间，否则 EFI 会跳过（保持原 BAR）。万一开启后系统进不去，可在 WinRE 里删除 ESP 的 `\EFI\40HX\REBAR.CFG` 或重跑安装器取消勾选。不需要 ReBAR 就保持不勾选（或传 `--no-rebar`）。
+- **Secure Boot：自签 EFI（高级）**（右上角，默认不勾选）— 勾选后会在安装前弹出提醒：安装器会给 ESP 上的显示 EFI 自签，并提示你到 BIOS 里追加 `CMP30HX-SB.cer`。不勾选则保持未签名（Secure Boot 需关闭）；不需要就保持不勾选（或传 `--no-sign-efi`）。
+- **EFI Gen3 阶段（推荐）**（右上角，默认勾选）— 写 `\EFI\40HX\GEN3.CFG=1`：`BOOTX64.EFI` 先做 EFI 阶段 Gen3（4 门 + 策略/TLS + post-FLR）再链到 `DISPLAY.EFI` 做显示解锁。不勾选则写 `=0`，只用 Windows 任务设 Gen3；命令行 `--efi-gen3` / `--no-efi-gen3`，脚本 `-NoEfiGen3`。
 - **恢复原状（卸载）**（右下角）— 移除 EFI、启动项、计划任务、`TPC.CFG` 与注册表设置，保留 `C:\ProgramData\cmp-display\vbios.rom`，可以随时重装。等效于 `CMP30HX-Setup.exe --uninstall`。
 - **打开日志文件** — `C:\ProgramData\cmp-display\work\setup-gui-*.log`。
 
@@ -64,18 +73,50 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockV
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -AutoDump
 # 开核（可选；不传就是默认的 22 SM）
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -TpcUnlock
+# 可选：启用 8 GiB ReBAR（实验性；默认关）
+powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -Rebar
+# 切换 PCIe 目标：Gen3（默认，失败回退 Gen2）或只用 Gen2（从 Gen3 降级需重启）
+powershell -ExecutionPolicy Bypass -File .\scripts\set_pcie_gen.ps1 -Gen 2
+# 跑分 / 硬件自检（FP32、SM 数、媒体 DLL、BAR1/ReBAR）
+python .\scripts\bench_gpu.py
+# 可选：Secure Boot 自签 EFI（高级；装好后还需把 CMP30HX-SB.cer 追加到 BIOS db）
+powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -SignEfi
 # 恢复原状
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 ```
 
-脚本参数与流程见 [`scripts/README.md`](scripts/README.md)。`CMP30HX-Setup.exe` 支持 `--uninstall`、`--yes`、`--tpc`、`--no-tpc`、`--resume`；控制台版是 `OneClick-Install.cmd`。
+脚本参数与流程见 [`scripts/README.md`](scripts/README.md)。`CMP30HX-Setup.exe` 支持 `--uninstall`、`--yes`、`--tpc`、`--no-tpc`、`--rebar`、`--no-rebar`、`--sign-efi`、`--no-sign-efi`、`--efi-gen3`、`--no-efi-gen3`、`--resume`；控制台版是 `OneClick-Install.cmd`（`-NoEfiGen3` 关闭 EFI Gen3 阶段）；`build_and_install.ps1` / `install_display.ps1` 还支持 `-NoPowerTweaks`（不关闭快速启动 / PCIe ASPM）。
 
 ## 开核（可选，默认关）
 
 - 策略文件为 EFI 分区上的 `\EFI\40HX\TPC.CFG`：`CMP30HX_TPC_UNLOCK_V1=1` 开启，`=0` 关闭（原厂 22 SM）。安装器总是显式写入该文件，默认写 `=0`。
 - 命令行开启用 `-TpcUnlock` / `--tpc`；`-NoTpcUnlock` / `--no-tpc` 仍被接受，与默认行为一致，保留用于兼容旧调用。
+- 属于动态判定：只清**非缺陷、非 CP 禁用** TPC 的禁用位（缺陷 / CP 禁用的 TPC 不会被打开）。
 - 自动抓取 VBIOS 后的 `--resume` 续装会带上第一次运行时的选择（`--tpc` 或 `--no-tpc`）。
 - 开启后日志出现 `tpc_unlk=1 sms=24`，关闭时为 `tpc_unlk=0 sms=22`。详见 [`efi/README.md`](efi/README.md)。
+
+## ReBAR（可选，默认关，实验性）
+
+- 策略文件为 EFI 分区上的 `\EFI\40HX\REBAR.CFG`：`CMP40HX_REBAR_V1=1` 启用，`=0` 关闭（安装器默认写 `=0`）；EFI 也接受加载项 `--experimental-rebar`。
+- 启用后 EFI 在自身解锁末尾尝试把 30HX 的 BAR1 重定位到 8 GiB 对齐的 64 位 MMIO 窗口（`nvidia-smi -q -d MEMORY` 的 `BAR1 Memory Usage Total` 会从默认的几十 MiB 变成约 8192 MiB）。需要 BIOS 打开 **Above 4G Decoding**；找不到合适的空闲窗口时 EFI 日志记录 `CMPUNLOCKER-REBAR: SKIPPED ...` 并保留原 BAR，不影响其他功能。
+- 本仓库只在测试机 MSI H81M-E33 上验证了「默认关 + REBAR.CFG=0」路径（BAR1=64 MiB），**未实测 8 GiB 生效**；属于上游 cmpunlocker 的实验功能。
+- 回滚：重跑安装器取消勾选，或删除 `\EFI\40HX\REBAR.CFG`（或改成 `=0`）；卸载脚本也会删除它。若开启后 Windows 进不去，用 WinRE 删除该文件即可恢复原 BAR。
+
+## EFI 阶段 Gen3（两级 EFI，默认开启）
+
+- 背景：Windows 任务 `CMP30HX-Gen3Speed`（`CMP30HX-Gen3Set.exe --gen 3`，走 `\\.\NvAdminDevice` → RM `BUS_SET_PCIE_SPEED(3)`）和第三方工具的“Windows Gen3”是同一机制；但在一些主板上 RM 只报告 `max=Gen1/Gen2`（例如 X99 报告里的 `RM reports max=Gen1 / cap=Gen1`，而 EFI 阶段 `LCAP=00453d02` 是 Gen2 能力），此时 Windows 侧请求会被拒绝，只有在 UEFI 阶段打开 `XVE_B_PLM` / `XP3G_PLM0` 并写 Gen3 策略/TLS 才能训练到 Gen3。
+- 做法：同一个 EFI 文件复制成两份：`\EFI\30HX\BOOTX64.EFI`（阶段 1，启动项指向它）和 `\EFI\30HX\DISPLAY.EFI`（阶段 2）。`\EFI\40HX\GEN3.CFG` = `CMP40HX_EFI_GEN3_V1=1` 时，`BOOTX64.EFI` 使用 4 门负载（`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`XVE_B_PLM`、`XP3G_PLM0`），运行上游 cmpunlocker 的 Gen3 策略/TLS 阶段（XVE/XP3G/`LnkCtl2.TLS`，含根端口；随后置根端口 Link Control Retrain 位、最多轮询约 0.6 s 等链路到 Gen3，日志 `CMPUNLOCKER-FUSE: RESULT ... retrain=true/false`；本机两阶段都是 `retrain=false`，实际链路训练仍由 Windows 任务完成），然后执行 post-Gen3 FLR 清掉 FWSEC/Booter/WPR2 残留（关回 DEBUGCTRL/FLOORSWEEP，但**保留 XVE_B/XP3G 门开着**），再链到 `DISPLAY.EFI`；`DISPLAY.EFI` 按自身路径强制走显示阶段（5 写负载、NOFLR 显示解锁、无 FLR）：显示阶段跑完显示解锁后，如果发现 XVE_B/XP3G 门仍开着（阶段 1 留下的），再写一次 Gen3 策略/TLS（显示阶段自己的 Booter 会把易失策略重置回 Gen2，所以必须在这里重写），最后做 5 写清理并链 Windows。
+- 阶段 1 的日志写 `CMPUNLOCKER-GEN3STAGE: READY Full (chaining to DISPLAY.EFI)`，**不写** `HANDOFF_READY`；只有阶段 2 的日志写 `HANDOFF_READY`。这样如果阶段 2 失败退回固件（`BootOrder` 仍是 Windows 第一），`CMP30HX-DisplayBootNext` 看到最新日志没有 `HANDOFF_READY` 就不会继续布防，避免启动循环。
+- `GEN3.CFG=0`（`-NoEfiGen3` / GUI 取消勾选）时 `BOOTX64.EFI` 直接走显示阶段（等价旧版单 EFI），Gen3 只靠 Windows 任务；`Check-And-Fix` 会读取 / 补写 `GEN3.CFG`（有 `DISPLAY.EFI` 默认写 `=1`，旧版单 EFI 写 `=0`），缺 `DISPLAY.EFI` 时从 `BOOTX64.EFI` 补齐，并解析上一份日志里的 Gen3 阶段结果（`POST_GEN3 Ok/FAILED`、`gpu_tls`、`port_tls`、`READY`）。
+- 备注：实测发现（1）阶段 2 自己的 Booter 会把阶段 1 写的 Gen3 策略重置回 Gen2（`LCAP=00453d02 gpu_tls=false`）；（2）阶段 1 若不做 post-FLR 清残留直接链阶段 2，阶段 2 会因为 WPR2 还开着 `TRANSACTION Err(NOT_READY)` 中止、驱动 Code 43。所以最终做法是“阶段 1 做 FLR 并把 XVE_B/XP3G 门留着开 → 阶段 2 Booter 后用还开着的门重写 Gen3 策略/TLS”。Gen3 阶段会做 FLR 清残留，因此它不能与 NOFLR 显示解锁放在同一级 EFI 里；这里拆成两级（NOFLR 显示阶段本身不做 FLR）。负载与策略代码来自本仓库开源补丁（4 门负载由 `efi/make_payload.py --gen3` 生成，SHA-256 `56e5addb…`，与第三方 `v67-tu11x-four-plm.bin` 相同布局），没有打包第三方闭源 EFI。
+
+## Secure Boot 自签（可选，默认关闭，高级）
+
+- 默认不签名，**Secure Boot 需关闭**（未签名 EFI 会被固件拦截）。勾选 GUI 的“Secure Boot：自签 EFI（高级）”或传 `-SignEfi` / `--sign-efi` 后：安装器在本地计算机个人证书存储创建（或复用）自签代码签名证书 `CN=CMP30HX-EFI-SelfSign`（RSA 2048 / SHA-256，10 年），用它给 ESP 上的 `\EFI\30HX\BOOTX64.EFI` 签名，并把公钥导出到 `C:\ProgramData\cmp-display\CMP30HX-SB.cer`。
+- **追加证书需要手动做**：进 BIOS → Key Management → Secure Boot → Authorized Signatures (db) → Append，选择 `CMP30HX-SB.cer`（可先复制到 U 盘或 ESP），保存后开启 Secure Boot。不同主板菜单名不同；db 菜单灰色时通常要先清除 PK / 进入 Setup Mode，改完再恢复。本仓库**不会**自动修改 BIOS 的 Secure Boot 设置、也不会自动写 db。
+- 重装 / 更新 EFI 时保留同一张证书（在本地计算机个人证书存储里，卸载不删除，`CMP30HX-SB.cer` 也保留），所以 BIOS 里已追加的证书继续有效；**不要从 Windows 证书存储里删掉它**，否则重签会换新证书、需要重新追加。
+- 签名后的 EFI 大小 / SHA-256 与未签名测试构建不同（属正常）；`Check-And-Fix` 会显示 ESP EFI 的签名状态与主题（`CN=CMP30HX-EFI-SelfSign`）。
+- 未在 Secure Boot 开启状态下实测（测试机 Secure Boot 一直关闭）；自签 + 导出 `.cer` + 签名校验已实测（证书 EKU 为 Code Signing，PE 签名者主题正确）。个别老主板对自签证书 / SHA-256 支持不同；如果开启后无法启动，先关闭 Secure Boot，或重装不勾选自签并恢复关闭 Secure Boot 的用法。
 
 ## NOFLR 交接：30HX 的原创适配
 
@@ -130,6 +171,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 |---|---|
 | 残留 ESP 盘符（`Q:/R:/S:/T:/W:/V:/U:` 指向 EFI 分区） | 释放 |
 | `\EFI\40HX\TPC.CFG` 缺失 / 内容不对 | 写回 `CMP30HX_TPC_UNLOCK_V1=0`（原厂 22 SM） |
+| `\EFI\40HX\REBAR.CFG` 缺失 / 内容不对 | 写回 `CMP40HX_REBAR_V1=0`（关闭 ReBAR）；已显式 `=1` 的保持不动 |
+| `\EFI\40HX\GEN3.CFG` 缺失 / 内容不对 | 有 `DISPLAY.EFI` 时写回 `CMP40HX_EFI_GEN3_V1=1`（EFI Gen3 阶段）；旧版单 EFI（无 `DISPLAY.EFI`）时写 `=0` |
+| EFI Gen3 阶段开启（`GEN3.CFG=1`）但缺少 `\EFI\30HX\DISPLAY.EFI` | 从 `BOOTX64.EFI` 复制补齐（两者是同一个 EFI 文件） |
 | GPU 显示 profile 的 17 个注册表键 | 补齐 / 纠正 |
 | 残留旧键 / 高危键 | 删除 `DevicesConnected`、`RmDisableGsp`、`RmDisableDisplay`、`EdidLock` 及 `RmDisableSec2` 等 |
 | `vbios` 覆盖缺失或与 `30hx-display-override-final.rom` 不一致 | 按安装文件重写 |
@@ -138,8 +182,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | 其它解锁工具残留的固件启动项（如 `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`） | 先把固件启动项列表存到 `work\bcd-firmware-before-*.txt`，再删除这些项（保留 `CMP30HX NOFLR Display`、Windows Boot Manager） |
 | 其它解锁工具残留的 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等） | 备份到 `work\backup\esp-leftover-*\` 后移除（不动本仓库的 `\EFI\30HX`、`\EFI\40HX`） |
 | `BootNext` 没布防 | 重新执行 `display_bootnext_arm.py` |
-| PCIe 没到 Gen3 | 立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20 --fallback-gen2` 尝试拉起：Gen3 不行（插槽/芯片组/延长线只到 Gen2 或 Gen3 训练超时）会自动回退到 **Gen2 x16（约 6 GB/s）**；RM 报「只支持 Gen1」则给出换主插槽 / BIOS 设置 / 驱动提示。开机任务 `CMP30HX-Gen3Speed` 也带 `--fallback-gen2` |
-| 驱动 / 显示状态 / EFI 日志判读 | 读出本次 EFI 日志的 profile、`HANDOFF_READY` 等标记；检测到 30HX 设备状态非 OK（驱动未加载 / Code 43）、nvidia-smi 无法通信、与实测环境不同的驱动（如改名成 GTX 1660 SUPER）、`Display Active` 非 Enabled、EFI 没交接成功时给出明确提示 |
+| PCIe 没到 Gen3 | 立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20 --fallback-gen2` 尝试拉起：Gen3 不行（插槽/芯片组/延长线只到 Gen2 或 Gen3 训练超时）会自动回退到 **Gen2 x16（约 6 GB/s）**；若用 `set_pcie_gen.ps1 -Gen 2` 设了 Gen2 模式，则保留该设置并按 `--gen 2` 处理（从 Gen3 降级需重启，RM 不支持在线降级）。失败时区分两类：**RM 报 `max=Gen1/cap=Gen1`** → 按 EFI 日志 `LCAP` 提示插槽/转接卡/延长线/BIOS 限制；**`max=Gen3/cap=Gen3` 但 `cur=Gen1`** → 提示是 Windows 训练/请求没成功（重跑/重启并看 `gen3-set.log`）。`RMPcieLinkSpeed=0x80000009`（旧 Gen2 方案/越南 Gen2 锁速）会提示并纠正为 5。`CMP30HX-Gen3Speed` 旧安装会补齐延迟重试触发器（开机+45s、登录+60s） |
+| 驱动 / 显示状态 / EFI 日志判读 | 读出本次 EFI 日志的 profile、`HANDOFF_READY` 等标记；检测到 30HX 设备状态非 OK（驱动未加载 / 可能 Code 43）、nvidia-smi 无法通信、与实测环境不同的驱动（如改名成 GTX 1660 SUPER）、`Display Active` 非 Enabled、EFI 没交接成功时给出明确提示；读取 `CMPUNLOCKER-REBAR` 日志与 BAR1 判断 ReBAR 是否生效，并列出媒体引擎用户态 DLL（`nvcuvid.dll` / `nvEncodeAPI64.dll`） |
 
 ### ② 生成只读诊断报告
 
@@ -150,19 +194,24 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - GPU 注册表：`vbios` 长度与 SHA-256、全部 RM 键、残留旧键、高危键
 - ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行 + 末尾 30 行 + 标记检查（`HANDOFF_READY`、`FLR=off`、`CMPUNLOCKER-DISPLAY`、`CMP30HX-GEN3` 等；临时挂载 ESP，读完立即卸载）
 - `bcdedit` 固件启动项、`CMP30HX-*` 计划任务状态、`gen3-set.log` / `display-autostart.log` / `verify-last.txt` / 最新安装日志
-- 自动跑一次 `verify_display.ps1`
+- 最新 EFI 日志（显示阶段）前 30 行 + 末尾 30 行 + `[检查]` 标记；上一份日志（Gen3 阶段）的 `CMPUNLOCKER-GEN3STAGE` / `POST_GEN3` / `gpu_tls` / `port_tls` 标记
+- 自动跑一次 `verify_display.ps1`，并跑一次 `bench_gpu.py`（FP32 跑分、SM 数、负载频率/功耗、媒体 DLL、BAR1/ReBAR，约 2 秒）
+- BAR1 / ReBAR 状态（`REBAR.CFG`、EFI 日志 `CMPUNLOCKER-REBAR` 行、`nvidia-smi -q -d MEMORY`）、媒体引擎 DLL 检查、ESP EFI 签名状态（是否签名 / 签名者主题）
 - **自动判读**：Secure Boot 是否开启；最新 EFI 日志时间与本次开机时间对比（EFI 是否运行过）；GSP 是否 N/A；Display Active；是否有高危键
 
 ### ③ 只能人工处理的（会列在“需人工”里）
 
-- **Secure Boot 开启** → 进 BIOS 关闭（未签名 EFI 会被固件拦截）
+- **Secure Boot 开启** → 进 BIOS 关闭（未签名 EFI 会被固件拦截）；或重跑安装器勾选“Secure Boot 自签 EFI”，再把 `C:\ProgramData\cmp-display\CMP30HX-SB.cer` 加入 BIOS 的 Authorized Signatures (db) 后重启
 - **Legacy / CSM 启动** → 改纯 UEFI 后重装
 - **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或在 BIOS 里把该启动项置顶
-- **ESP 没有 `BOOTX64.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`
+- **ESP 没有 `BOOTX64.EFI` / `DISPLAY.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`（或先跑一次 `Check-And-Fix.cmd`，它会补齐 `DISPLAY.EFI`）
 - **EFI 日志缺 `HANDOFF_READY`** → EFI 跑了但交接失败，附诊断报告
 - **检测到与实测环境不同的驱动（如 30HX 在系统里显示为 GTX 1660 SUPER）** → **本解锁需要修改版（魔改）驱动**：实测用的是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通（装后可能 Code 43 / 设备 Error）**，不要在解锁状态下换官方驱动。不同修改版驱动的显示 / 链路行为可能不同，DP 不亮或只有 Gen1 时建议先用与实测相同的驱动版本对照
 - **30HX 设备状态不是 OK（驱动没加载 / 可能为 Code 43）** → nvidia-smi 无法通信、`NvAdminDevice` 不可用，Gen3/Gen2 都设不了，但这不影响 EFI 解锁；请先在设备管理器看错误代码，换回能用的驱动或重装与实测相同的 621.72 修改版驱动（显示名 `NVIDIA CMP 30HX (RainCandy Technology)`），重启后重跑本工具
-- **RM 报告插槽 / 芯片组 / 延长线只支持 PCIe Gen1 / Gen2** → 只到 Gen2 时工具会自动回退设成 Gen2 x16（约 6 GB/s，够用）；想要 Gen3 需把 30HX 插到主板直连的 PCIe x16 主插槽（不用延长线 / 转接卡），BIOS 里 PCIe 速率设为 Auto / Gen3；只到 Gen1 时只能换插槽 / 平台
+- **RM 报告插槽 / 芯片组 / 延长线只支持 PCIe Gen1 / Gen2** → 只到 Gen2 时工具会自动回退设成 Gen2 x16（约 6 GB/s，够用）；想要 Gen3 需把 30HX 插到主板直连的 PCIe x16 主插槽（不用延长线 / 转接卡），BIOS 里 PCIe 速率设为 Auto / Gen3；只到 Gen1 时只能换插槽 / 平台。若 EFI 日志里 `LCAP` 显示链路本身支持 Gen2/Gen3（如 `00453d02`）但 RM 只报 Gen1，工具会提示更像插槽 / 转接卡 / 延长线 / BIOS 限制；若 `LCAP` 也只到 Gen1，则提示更像插槽 / BIOS 把链路锁在 Gen1。
+- **RM 显示能力为 Gen3（`max=Gen3/cap=Gen3`）但当前仍是 Gen1** → 能力没问题，是 Windows 训练/请求没成功（`SET_PCIE_SPEED` 被拒绝 `0x56/0x40`、驱动未就绪、安全软件拦截，或刚休眠恢复/省电掉速）：重跑 `Check-And-Fix.cmd` 或重启后再试，并看 `gen3-set.log`；安装器默认关闭快速启动和 PCIe ASPM、`CMP30HX-Gen3Speed` 有延迟重试触发器来减少这种情况。
+- **`REBAR.CFG=1` 但 ReBAR 未生效（EFI 日志 SKIPPED/FAILED 或 BAR1 仍很小）** → 可能 BIOS 未开 Above 4G Decoding，或没有 8 GiB 对齐的空闲 64 位 MMIO 空间；原 BAR 不受影响，不需要 ReBAR 可重跑安装器取消勾选
+- **EFI Gen3 阶段的 post-Gen3 FLR 失败（上一份日志 `CMPUNLOCKER-FLR: POST_GEN3 FAILED`）** → 本次 EFI 会退回固件直接启动 Windows（没有显示解锁）；把诊断报告发给作者，或重装时用 `-NoEfiGen3` / 取消勾选“EFI Gen3 阶段”退回单 EFI（Gen3 只靠 Windows 任务）
 - **EFI 已运行但 `Display Attached=No` / `Display Active=Disabled`** → 确认显示器线插在 30HX 的 DP 口（机器上还有别的显卡时容易插错）
 
 > 不刷写 SPI / 熔丝、不改 `BootOrder`、不动驱动文件；日志里的用户名会自动脱敏。修复过程与结果同时写入桌面 `CMP30HX-检查与修复-日期.txt`。
@@ -176,7 +225,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - 已验证环境使用的是 CPU-RM 模式（`EnableGpuFirmware=0`、`RmDisableGspLoad=1`）；注册表里不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（测试中曾导致蓝屏循环）。
 - 如果主板插槽或延长线本身只有 PCIe 2.0，Gen3 任务会记录 `limited to PCIe Gen2` 并退出，不会反复重试。
 - **需要修改版（魔改）驱动**：实测环境是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，非 NVIDIA 原签，CPU-RM）；官方原签 621.72 在解锁状态下设备报 Error（可能为 Code 43）、`nvidia-smi` 无法通信，本解锁未在官方驱动上跑通（目前仅一例反馈，原因未定位）。
-- 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其开机任务可能把链路重新锁回 Gen2（注册表 `RMPcieLinkSpeed=0x80000009`），建议先卸载或停用。
+- 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其开机任务可能把链路重新锁回 Gen2（注册表 `RMPcieLinkSpeed=0x80000009`），建议先卸载或停用（`Check-And-Fix` 会把 `0x80000009` 纠正为 5 并提示）。
+- 安装器默认关闭快速启动（`HiberbootEnabled=0`）和 PCIe ASPM（AC/DC=0），原值保存在 `C:\ProgramData\cmp-display\power-before-unlock.json`，卸载时（或 `-NoPowerTweaks`）恢复；这两项只为减少 Gen3 掉速，不改变硬件能力上限。`CMP30HX-Gen3Speed` 有 4 个触发器：开机、开机+45s、登录+15s、登录+60s（同一参数，重叠时按默认策略跳过）。
+- ReBAR 8 GiB 是可选实验功能，测试机（H81M-E33）未实测生效；开启前确认 BIOS 有 Above 4G Decoding / 大 MMIO 窗口，并知道怎么在 WinRE 删除 `\EFI\40HX\REBAR.CFG`。
+- NVDEC / NVENC 只做了 EFI 熔丝影子清理与用户态 DLL 存在检查，没有做硬件编码 / 解码实测。
+- **Secure Boot 自签（可选）不会自动改 BIOS**：只生成自签证书并签名 EFI、导出 `CMP30HX-SB.cer`，需要你手动在 BIOS Key Management → Authorized Signatures (db) 追加证书（db 菜单灰色通常要先清 PK / 进入 Setup Mode）。测试机 Secure Boot 一直关闭，未在 Secure Boot 开启状态下实测；对自签 / SHA-256 支持不同的老主板可能仍需关闭 Secure Boot。
+- 核心频率：满载 1905–1920 MHz 属原厂 boost 上限（`nvidia-smi` 的 `Max Clocks 2100 MHz` 只是频率表最高项；PROG / P-State 时钟表与原厂 ROM 无差异，强制 `-lgc 2100,2100` 仍约 1905 MHz，满载约 100 W / 125 W、无降频）。`bench_gpu.py` 可复测。
+- EFI 阶段 Gen3（两级 EFI）默认开启。若某主板 / 延长线在 Gen3 阶段不稳定，可用 `-NoEfiGen3`（GUI 取消勾选“EFI Gen3 阶段”）关闭，退回单 EFI + Windows 任务；阶段 1 失败会退回固件启动 Windows（不会启动循环，见上文）。
+- EFI 阶段 Gen3 在本机（H81）实测结果：阶段 1 日志 `LCAP=00453d03 gpu_tls=true port_tls=true`、`POST_GEN3 Ok`、`READY`；阶段 2 日志同样 `LCAP=00453d03 gpu_tls=true port_tls=true`（重写策略成功）、`HANDOFF_READY Full`、显示/驱动正常。但**链路速度训练在本机仍由 Windows 任务完成**（`gen3-set.log` 当次开机仍是 `cur=Gen1 x16 → SET_PCIE_SPEED(3) → Gen3 x16`，约 7–9 秒；最新构建 624,128 字节在 EFI 两阶段都尝试了 Retrain 位的链路重训，日志 `retrain=false`，未能在 EFI 内训练到 Gen3）；在 RM 只报 Gen1/Gen2 的板子（X99 报告）上，EFI 策略是否能让 RM 允许/自动训练到 Gen3 **尚未在该机器实测**，需要拿这份报告/新版到那台机器上验证。
 - 高刷闪屏、DVI 口实测、其它 VBIOS 是当前主要未覆盖项。
 
 ## 文档
@@ -204,7 +260,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) | 通用 UEFI 解锁引擎（SS / ReBAR / GPC-TPC） | 底层引擎，本仓库 UEFI 层基于它 |
 | [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) | CMP 40HX 解锁（PCIe / 开核 / 显示） | EFI 补丁与显示解锁思路来源 |
 | [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) | CMP 40HX 显示解锁研究 | BootNext 持久化思路来源 |
-| [rommel193911-sudo/cmp30hx-unlocker](https://github.com/rommel193911-sudo/cmp30hx-unlocker) | 30HX 的 PCIe Gen3 / ReBAR / NVDEC / 动态开核（单文件） | 互补；不做显示输出 |
+| [rommel193911-sudo/cmp30hx-unlocker](https://github.com/rommel193911-sudo/cmp30hx-unlocker) | 30HX 的 PCIe Gen3 / ReBAR / NVDEC / 动态开核（单文件） | 不做显示输出；本仓库现已自带 ReBAR（可选）/ NVDEC·NVENC / Gen2·Gen3 切换 / 跑分自检，无需混用（它的启动项与 BootOrder / EnableGpuFirmware 改动会和本方案冲突） |
 | [ngthaihoc/CMP30HXmodtoGEN2](https://github.com/ngthaihoc/CMP30HXmodtoGEN2) | 30HX / 40HX 的 PCIe Gen2 x16、游戏与反作弊优化 | 互补；其 Gen2 开机任务与本仓库的 Gen3 互斥 |
 
 ## 来源与致谢

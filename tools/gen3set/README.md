@@ -16,8 +16,15 @@
 4. If the link is below the requested generation, issues
    `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED` (`0x20801805`, `--gen 3` -> 8.0 GT/s),
    re-reads the link, and retries every second until `--wait` seconds expire.
+   `--gen 2` targets Gen2 exactly (a link that is already Gen3 is also stepped
+   down when RM allows it; on the test card RM rejects an online Gen3→Gen2
+   downgrade with `0x56`, so the Gen2 boot task takes effect after a reboot).
 
-The display-unlock EFI leaves the link at Gen1/Gen2 x16 (RM still reports
+With the default EFI Gen3 stage (`\EFI\40HX\GEN3.CFG=1`) the UEFI stage may
+already have trained the link at Gen3 before Windows starts; this tool then
+reports `already at target: cur=Gen3 x16` and keeps it. When the EFI Gen3
+stage is disabled (`-NoEfiGen3`) or not effective, the display-unlock EFI
+leaves the link at Gen1/Gen2 x16 (RM still reports
 `cap=Gen3 / max=Gen3` because of `RMPcieLinkSpeed=5`); from Gen1 the request
 returns `status=0x0` and the link trains to Gen3 x16. From an already-Gen2
 link RM may answer `0x40 NV_ERR_INVALID_STATE` - a reboot resets the link so
@@ -33,6 +40,11 @@ CMP30HX-Gen3Set.exe --status              # read-only link report (exit 0 = Gen3
 CMP30HX-Gen3Set.exe --gen 3 --wait 120 --log C:\path\gen3-set.log
 ```
 
+`scripts/set_pcie_gen.ps1 -Gen 2|3` (installed to `C:\ProgramData\cmp-display\`)
+switches the `CMP30HX-Gen3Speed` boot task target and applies it now: `-Gen 3`
+= `--gen 3 --wait 120 --fallback-gen2` (default), `-Gen 2` = `--gen 2 --wait 120`.
+`Check-And-Fix` keeps an explicit Gen2 target instead of forcing Gen3 again.
+
 Default log: `C:\ProgramData\cmp-display\gen3-set.log`.
 Exit codes: 0 = requested generation active, 2 = status mode and link below
 Gen3, 1 = failed / timed out.
@@ -47,10 +59,17 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ `
     /out:C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe Gen3Set.cs
 ```
 
-The installer registers the SYSTEM AtStartup task `CMP30HX-Gen3Speed`
-(`CMP30HX-Gen3Set.exe --gen 3 --wait 120 --fallback-gen2`) and disables the old
-`CMP30HX-PCIe-Speed` task if present. `uninstall_display.ps1` removes the
-task and the exe.
+The installer registers the SYSTEM task `CMP30HX-Gen3Speed`
+(`CMP30HX-Gen3Set.exe --gen 3 --wait 120 --fallback-gen2`) with four triggers
+(same action/args): boot, boot+45s, logon+15s and logon+60s, so a slow boot or a
+link drop after logon gets another attempt (overlapping runs are skipped by the
+default IgnoreNew policy). The installer also disables Fast Startup
+(`HiberbootEnabled=0`) and PCIe ASPM (AC/DC=0) by default (`-NoPowerTweaks`
+skips/restores them; originals are saved to `power-before-unlock.json` and
+restored by `uninstall_display.ps1`). It disables the old `CMP30HX-PCIe-Speed`
+task if present. `uninstall_display.ps1` removes the task, restores the power
+settings and removes the exe. `Check-And-Fix` adds the delayed triggers to old
+installs and corrects `RMPcieLinkSpeed=0x80000009` to 5.
 
 ## Verification
 

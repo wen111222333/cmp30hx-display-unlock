@@ -47,6 +47,27 @@ foreach ($svc in 'Cmp30hxVbiosGrab') {
 }
 Write-Host '[+] tasks removed (if present)'
 
+# 1b. Restore power settings changed for Gen3 stability (Fast Startup / PCIe ASPM).
+$powerBackup = Join-Path $InstallDir 'power-before-unlock.json'
+if (Test-Path -LiteralPath $powerBackup) {
+    try {
+        $pb = Get-Content -LiteralPath $powerBackup -Raw -Encoding UTF8 | ConvertFrom-Json
+        $hibKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+        if ($pb.HiberbootPresent -eq $true) {
+            Set-ItemProperty -Path $hibKey -Name 'HiberbootEnabled' -Value ([int]$pb.HiberbootEnabled) -Type DWord -ErrorAction SilentlyContinue
+        } elseif ($pb.HiberbootPresent -eq $false) {
+            Remove-ItemProperty -Path $hibKey -Name 'HiberbootEnabled' -ErrorAction SilentlyContinue
+        }
+        if ($pb.AspmCaptured -eq $true) {
+            if ($null -ne $pb.AspmAc) { & "$env:SystemRoot\System32\powercfg.exe" /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM ([string][int]$pb.AspmAc) 2>$null | Out-Null }
+            if ($null -ne $pb.AspmDc) { & "$env:SystemRoot\System32\powercfg.exe" /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM ([string][int]$pb.AspmDc) 2>$null | Out-Null }
+            & "$env:SystemRoot\System32\powercfg.exe" /setactive SCHEME_CURRENT 2>$null | Out-Null
+        }
+        Remove-Item -LiteralPath $powerBackup -Force -ErrorAction SilentlyContinue
+        Write-Host ("[+] power settings restored (HiberbootEnabled={0}, ASPM AC={1}/DC={2})" -f $pb.HiberbootEnabled, $pb.AspmAc, $pb.AspmDc)
+    } catch { Write-Host ('[!] restore power settings failed: ' + $_.Exception.Message) }
+}
+
 # 2. Clear BootNext and drop our one-shot slots from BootOrder.
 $py = Find-Python
 if ($py -and (Test-Path -LiteralPath (Join-Path $InstallDir 'display_bootnext_arm.py'))) {
@@ -101,7 +122,7 @@ if (-not (Test-Path "$EspDrive\")) {
 try {
 $espDir = "$EspDrive\EFI\30HX"
 if (Test-Path $espDir) {
-    foreach ($f in 'BOOTX64.EFI', 'VBIOSDUMP.EFI', 'VBIOSDUMP.TXT', 'VBIOS_RAW.ROM') {
+    foreach ($f in 'BOOTX64.EFI', 'DISPLAY.EFI', 'VBIOSDUMP.EFI', 'VBIOSDUMP.TXT', 'VBIOS_RAW.ROM') {
         $p = Join-Path $espDir $f
         if (Test-Path -LiteralPath $p) {
             if ($f -eq 'BOOTX64.EFI') {
@@ -119,17 +140,28 @@ if (Test-Path $espDir) {
     }
 }
 
-# 5. Remove the TPC/SM unlock policy file (default = unlock when absent).
+# 5. Remove the TPC/SM unlock, ReBAR and EFI Gen3-stage policy files.
 $tpcCfg = "$EspDrive\EFI\40HX\TPC.CFG"
 if (Test-Path -LiteralPath $tpcCfg) {
     Remove-Item -LiteralPath $tpcCfg -Force
     Write-Host "[+] removed $tpcCfg"
 }
+$rebarCfg = "$EspDrive\EFI\40HX\REBAR.CFG"
+if (Test-Path -LiteralPath $rebarCfg) {
+    Remove-Item -LiteralPath $rebarCfg -Force
+    Write-Host "[+] removed $rebarCfg"
+}
+$gen3Cfg = "$EspDrive\EFI\40HX\GEN3.CFG"
+if (Test-Path -LiteralPath $gen3Cfg) {
+    Remove-Item -LiteralPath $gen3Cfg -Force
+    Write-Host "[+] removed $gen3Cfg"
+}
 
 Write-Host ''
 Write-Host 'Uninstall complete. Reboot to return to the previous GPU state.'
-Write-Host 'Kept: C:\ProgramData\cmp-display\vbios.rom (your stock VBIOS backup) and tool/build caches,'
-Write-Host 'so CMP30HX-Setup.exe can reinstall later without a VBIOS file or a capture.'
+Write-Host 'Kept: C:\ProgramData\cmp-display\vbios.rom (your stock VBIOS backup), CMP30HX-SB.cer and the'
+Write-Host 'self-signed EFI certificate (if you used Secure Boot self-sign), and tool/build caches, so';
+Write-Host 'CMP30HX-Setup.exe can reinstall later without a VBIOS file or a capture.'
 } finally {
     if ($espAdded) {
         try {

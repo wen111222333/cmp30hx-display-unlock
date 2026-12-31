@@ -34,12 +34,34 @@ Opt IN to the TPC/SM core unlock (开核): unlocks non-defective TPCs
 .PARAMETER NoTpcUnlock
 Keep the stock TPC/SM fuse configuration (this is already the default; the
 switch is kept for compatibility with older callers).
+
+.PARAMETER Rebar
+Opt IN to the experimental 8 GiB ReBAR (EFI\40HX\REBAR.CFG=1).  Default OFF.
+
+.PARAMETER NoRebar
+Keep ReBAR OFF (REBAR.CFG=0, default).
+
+.PARAMETER SignEfi
+Opt IN to Secure Boot self-signing (signs the ESP EFI with a self-signed cert
+and exports C:\ProgramData\cmp-display\CMP30HX-SB.cer; append it to BIOS db
+yourself before enabling Secure Boot).  Default OFF.
+
+.PARAMETER NoSignEfi
+Do not self-sign the EFI (default).
+
+.PARAMETER NoEfiGen3
+Disable the default EFI Gen3 stage (GEN3.CFG=0; Gen3 then only via the Windows task).
 #>
 param(
     [string]$StockVbios = '',
     [switch]$NoRebootPrompt,
     [switch]$TpcUnlock,
-    [switch]$NoTpcUnlock
+    [switch]$NoTpcUnlock,
+    [switch]$Rebar,
+    [switch]$NoRebar,
+    [switch]$SignEfi,
+    [switch]$NoSignEfi,
+    [switch]$NoEfiGen3
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -54,6 +76,11 @@ if (-not $isAdmin) {
     if ($NoRebootPrompt) { $argList += '-NoRebootPrompt' }
     if ($TpcUnlock) { $argList += '-TpcUnlock' }
     if ($NoTpcUnlock) { $argList += '-NoTpcUnlock' }
+    if ($Rebar) { $argList += '-Rebar' }
+    if ($NoRebar) { $argList += '-NoRebar' }
+    if ($SignEfi) { $argList += '-SignEfi' }
+    if ($NoSignEfi) { $argList += '-NoSignEfi' }
+    if ($NoEfiGen3) { $argList += '-NoEfiGen3' }
     try {
         $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList -PassThru -Wait
         exit $p.ExitCode
@@ -140,6 +167,9 @@ try {
     $builderArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder)
     if ($autoDump) { $builderArgs += '-AutoDump' } else { $builderArgs += @('-StockVbios', $StockVbios) }
     if ($TpcUnlock -and -not $NoTpcUnlock) { $builderArgs += '-TpcUnlock' }
+    if ($Rebar -and -not $NoRebar) { $builderArgs += '-Rebar' }
+    if ($SignEfi -and -not $NoSignEfi) { $builderArgs += '-SignEfi' }
+    if ($NoEfiGen3) { $builderArgs += '-NoEfiGen3' }
     & powershell.exe @builderArgs 2>&1 |
         ForEach-Object { Write-Host $_ } |
         Tee-Object -FilePath $logFile

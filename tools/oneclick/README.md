@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.1)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.4)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -22,8 +22,29 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
    No installs with the stock 22 SM. The reminder is skipped for `--yes` and
    `--resume` (the choice made before the auto-dump reboot is carried over via
    `--tpc` / `--no-tpc`).
+3b. **ReBAR：8 GiB（实验性）** is optional and **off by default** (writes
+   `EFI\40HX\REBAR.CFG=0`). If ticked, the **ReBAR 提醒** dialog explains that it
+   needs BIOS Above 4G Decoding + a free 8 GiB-aligned 64-bit MMIO window, that
+   the EFI skips it otherwise, and how to roll back (delete `\EFI\40HX\REBAR.CFG`
+   in WinRE or rerun the installer unticked). The choice is carried over to the
+   auto-dump resume run via `--rebar` / `--no-rebar`.
+3c. **Secure Boot：自签 EFI（高级）** is optional and **off by default**. If
+   ticked, the **Secure Boot 自签提醒** dialog explains that the installer
+   creates/reuses a self-signed code-signing cert (`CN=CMP30HX-EFI-SelfSign`,
+   LocalMachine\My), signs the ESP EFI, exports `CMP30HX-SB.cer`, and that the
+   user must append that `.cer` to BIOS Authorized Signatures (db) before
+   enabling Secure Boot (the installer does not change BIOS Secure Boot
+   settings). Carried over via `--sign-efi` / `--no-sign-efi`.
+3d. **EFI Gen3 阶段（推荐）** is **on by default** (`\EFI\40HX\GEN3.CFG=1`):
+   `BOOTX64.EFI` runs the EFI Gen3 stage (4 gates + Gen3 policy/TLS +
+   post-Gen3 FLR) and chains to `DISPLAY.EFI` (display stage) -> Windows.
+   Unticking it passes `-NoEfiGen3` (`GEN3.CFG=0`; Gen3 only via the Windows
+   `CMP30HX-Gen3Speed` task). Carried over via `--efi-gen3` / `--no-efi-gen3`.
 4. Runs `scripts\build_and_install.ps1` with the output streamed into the window
    (and to `C:\ProgramData\cmp-display\work\setup-gui-<timestamp>.log`).
+   The installer scripts also disable Fast Startup (`HiberbootEnabled=0`) and
+   PCIe ASPM (AC/DC=0) by default to keep Gen3 stable; originals are saved to
+   `C:\ProgramData\cmp-display\power-before-unlock.json` and restored on uninstall.
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
@@ -37,6 +58,12 @@ current log.
 CMP30HX-Setup.exe [<vbios.rom>]     drag a rom / pass the path to skip auto-find
 CMP30HX-Setup.exe --tpc             tick the TPC/SM core unlock (still asks first)
 CMP30HX-Setup.exe --no-tpc          keep the TPC/SM core unlock off (default)
+CMP30HX-Setup.exe --rebar           tick the experimental 8 GiB ReBAR option (still asks first)
+CMP30HX-Setup.exe --no-rebar        keep ReBAR off (default)
+CMP30HX-Setup.exe --sign-efi         sign the ESP EFI with a self-signed cert (still asks first)
+CMP30HX-Setup.exe --no-sign-efi      keep the EFI unsigned (default)
+CMP30HX-Setup.exe --efi-gen3         enable the EFI Gen3 stage (default)
+CMP30HX-Setup.exe --no-efi-gen3      disable the EFI Gen3 stage (Windows task only)
 CMP30HX-Setup.exe --uninstall       start in restore mode (uninstall_display.ps1)
 CMP30HX-Setup.exe --uninstall --yes no confirmation dialog
 CMP30HX-Setup.exe --resume          used by the one-shot CMP30HX-DumpResume task
@@ -64,11 +91,16 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 ```
 
 Change the version string in `CMP30HXSetup.cs` (`title.Text`, currently
-`… v1.0.0`) and `CHANGELOG.md` when releasing.
+`… v1.0.4`) and `CHANGELOG.md` when releasing. v1.0.4 has four checkboxes:
+开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON) and passes
+`-TpcUnlock`/`-NoTpcUnlock`, `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`,
+`-NoEfiGen3` to `build_and_install.ps1`.
 
 ## Tested
 
 2026-12-31 on the test machine: VBIOS auto-grab in Windows and UEFI-dump
 fallback, 开核 on/off (`tpc_unlk=1 sms=24` / `tpc_unlk=0 sms=22`), structure
 adaptation from GPU-Z / nvflash / raw dumps, restore (`--uninstall`), and
-`VERIFICATION: PASS`.
+`VERIFICATION: PASS`. v1.0.4 (2027-01-01): rebuilt with csc after adding the
+ReBAR, Secure Boot self-sign and EFI Gen3-stage checkboxes; compile-tested only
+(GUI flows not exercised on hardware).

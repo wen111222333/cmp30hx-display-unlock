@@ -1,4 +1,4 @@
-﻿# Building the CMP 30HX (TU116) NOFLR display EFI
+# Building the CMP 30HX (TU116) NOFLR display EFI
 
 This directory contains a source patch against upstream
 [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker), plus small helpers
@@ -28,12 +28,43 @@ path:
   `[FB-32MiB, FB-1MiB)`, clear of the Windows driver's ACR code landing. This
   is the fix for the NOFLR `Code 43` (see `../docs/FINDINGS.md`);
 - a 5-write TU116 V67 payload is staged unchanged (no 40HX gate-template
-  rewrite). `make_payload.py` builds it:
+  rewrite). `make_payload.py` builds it (display stage):
   - `DEBUGCTRL_PLM = 0xffffffff`, `FLOORSWEEP_PLM = 0xffffffff`
   - `SEC2 RESET_PLM (0x8403c4) = 0xff`
   - `WPR2_HI = 0`, `WPR2_LO = 0x1ffffe00`
   - write-only `0xD27` PRI cleanup -> `0x1CDD` mailbox0 publish -> `0x7EC6` exit
     (0xCBD skipped to fit the 5th write frame under the 64 KiB DMEM top);
+- **EFI Gen3 stage (default ON, `\EFI\40HX\GEN3.CFG`)**: `make_payload.py --gen3`
+  builds a 4-write payload (DEBUGCTRL_PLM, FLOORSWEEP_PLM, XVE_B_PLM,
+  XP3G_PLM0; full D27 tail; SHA-256 `56e5addb…`, 64,000 bytes) that is also
+  embedded (`assets::GEN3`). The same EFI binary is installed twice:
+  `\EFI\30HX\BOOTX64.EFI` (stage 1) and `\EFI\30HX\DISPLAY.EFI` (stage 2).
+  With `CMP40HX_EFI_GEN3_V1=1`, `BOOTX64.EFI` selects the 4-gate payload, runs
+  the upstream Gen3 policy/TLS host stage (XVE/XP3G/XP_PL policy, GPU +
+  root-port `LnkCtl2.TLS=3`), then triggers a root-port Link Control retrain
+  (Retrain Link bit, falling back to the GPU) and polls Link Status for up to
+  ~0.6 s waiting for Gen3 (`CMPUNLOCKER-FUSE: RESULT ... retrain=true/false`).
+  The retrain is best-effort: on the H81 test box both stages logged
+  `retrain=false` and the link was still trained to Gen3 later by the Windows
+  RM task. It skips the display stage and the host handoff cleanup, then runs
+  `flr::post_boot_flr`
+  (`CMPUNLOCKER-FLR: POST_GEN3 Ok`), and chains to `\EFI\30HX\DISPLAY.EFI`
+  (log `CMPUNLOCKER-GEN3STAGE: READY Full`, **not** `HANDOFF_READY`).
+  `restore_gates` keeps the XVE_B_PLM / XP3G_PLM0 policy gates open across
+  that FLR (DEBUGCTRL/FLOORSWEEP are closed).
+  `DISPLAY.EFI` is recognised by its own load path and always runs the display
+  stage (5-write payload, NOFLR display unlock, no FLR) and then Windows
+  (`HANDOFF_READY`). With `GEN3.CFG=1`, the display stage's own Booter run
+  resets the volatile Gen3 policy, so after its display unlock stage and
+  while the XVE_B/XP3G gates left open by stage 1 are still open, it re-applies
+  the Gen3 policy/TLS host stage (skipped if those gates are closed) before
+  closing them and handing off; the 5-write cleanup payload (RESET_PLM + WPR2
+  down + SEC2 reset) is still used in stage 2. `GEN3.CFG=0` or a missing file
+  makes `BOOTX64.EFI` run the display stage directly (old single-EFI
+  behaviour). The test build is 624,128 bytes, SHA-256
+  `39a16e719b22840e225e7882508ea6d2b92443248935d1dbedd0e1674379291e` (two
+  64 KiB payloads embedded; the signed copy on the ESP is 625,552 bytes,
+  SHA-256 `65b2f4512edb860ad20f55ba57023ca6cbc8fcd117b0d593730c1ccc3889880b`).
 - `app/src/fuse.rs::handoff_cleanup()` logs `HANDOFF_CLEANUP PRE/RESET/POST`
   and performs host SEC2 falcon reset + 64 KiB DMEM zeroing (possible because
   the payload opened `RESET_PLM`) and restores `MMU_LOCK`/canaries;
@@ -61,6 +92,25 @@ path:
   `CMPUNLOCKER-TPC: POLICY file=... requested=...` and the usual
   `FUSE_SHADOWS ... tpc_unlk=N sms=M` line. Everything else (display unlock,
   video engines, Gen3 handling) is unchanged.
+- **video engine fuse shadows**: the FULL fuse stage also clears
+  `OPT_NVDEC_DISABLE` (0x21378), `OPT_NVENC_DISABLE` (0x21414) and
+  `OPT_VIDEO_21274` (mirrors retail GTX 1660 SUPER: OPT 0/0, STATUS 6/2) on
+  every run; there is no separate policy file for this.
+- **optional Secure Boot self-sign (installer side, default OFF)**:
+  `install_display.ps1 -SignEfi` signs the ESP copy with a LocalMachine\My
+  code-signing cert `CN=CMP30HX-EFI-SelfSign` and exports
+  `C:\ProgramData\cmp-display\CMP30HX-SB.cer` (append it to BIOS Authorized
+  Signatures (db) yourself). The signed EFI differs in size/hash from the
+  unsigned build (624,128 -> 625,552 bytes); the EFI source itself is unchanged.
+- **optional 8 GiB ReBAR (default OFF)**: policy file `\EFI\40HX\REBAR.CFG`
+  (`CMP40HX_REBAR_V1=1\n` enables, `=0\n` disables; missing/invalid = off) or
+  load option `--experimental-rebar` (overridden by `norebar`). When enabled the
+  existing upstream ReBAR stage runs after the fuse stage and before handoff
+  (best-effort; logs `CMPUNLOCKER-REBAR: POLICY ...`, `BEGIN`, or `SKIPPED ...`
+  / `FAILED ...`). The TU116 patch does not modify that ReBAR code; 8 GiB
+  placement needs BIOS Above 4G Decoding and a free 8 GiB-aligned 64-bit MMIO
+  span. Not verified to activate on the test board (H81M-E33; BAR1 stayed
+  64 MiB with REBAR.CFG=0, and the 8 GiB path was not boot-tested here).
 
 ## 2. Prepare the binary inputs in `windows/tools/unlock40x/`
 
@@ -118,13 +168,14 @@ cargo +stable-x86_64-pc-windows-gnu build --locked --offline --release --target 
 ```
 
 Output: `target\x86_64-unknown-uefi\release\cmp40-unlock-full.efi` (tested
-build: 545,792 bytes, SHA-256
-`F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3`;
-the PE header timestamp/build-id bytes differ slightly between rebuilds, so
-the hash may differ while the code is identical).
+build: 624,128 bytes, SHA-256
+`39a16e719b22840e225e7882508ea6d2b92443248935d1dbedd0e1674379291e`;
+the v1.0.7 single-stage build was 545,792 bytes / `F3132B44...`; the PE header
+timestamp/build-id bytes differ slightly between rebuilds, so the hash may
+differ while the code is identical).
 
-Patch: `efi/cmpunlocker-30hx-display.patch` (67,142 bytes, sha256
-`E309A9DB0090C2BB1242790C4F0C59AE284760127C9DD76C331184889E969FF3`) applied on
+Patch: `efi/cmpunlocker-30hx-display.patch` (76,599 bytes, sha256
+`d4ba02d8ba404141269da2b4713742d109d001c0cae58ec57ecfdc80b08adad0`) applied on
 a clean `dcdf63d` checkout via `git apply`, with the three binary inputs from
 section 2 and the build above. The earlier non-optional build was 544,256 bytes
 (`15E8AC36…`); the current patch adds the `\EFI\40HX\TPC.CFG` core-unlock
@@ -140,14 +191,31 @@ other 30HX VBIOS with the same layout (not individually tested).
 
 ## 4. Expected log sequence (ESP `\EFI\40HX\LOGS\L*.LOG`)
 
+Default (`GEN3.CFG=1`) produces two logs per boot:
+
+Stage 1 (Gen3, `BOOTX64.EFI`):
+1. `CMPUNLOCKER: BEGIN Full; FLR=gen3-stage(post-flr)`
+2. `CMPUNLOCKER-FUSE: FULL=true GEN3STAGE=true`
+3. `FUSE_PAYLOAD custom_tu116_four_gate=true gates=4` + `TRANSACTION Ready`
+4. `FUSE_SHADOWS ... tpc_unlk=N sms=M` + `FUSE_GATE ... XVE_B_PLM ... XP3G_PLM0 ... status=Unchanged`
+5. `CMPUNLOCKER-FUSE: RESULT Ok(()) LCAP=00453d03 ... gpu_tls=true port_tls=true retrain=<true|false>`
+6. `CMPUNLOCKER-FLR: POST_GEN3 Ok (gen3 stage)`
+7. `CMPUNLOCKER-GEN3STAGE: READY Full (chaining to DISPLAY.EFI)` (no `HANDOFF_READY`)
+
+Stage 2 (display, `DISPLAY.EFI`):
+
 1. `CMPUNLOCKER: BEGIN Full; FLR=off(plmclean-test)`
-2. `CMPUNLOCKER: TRANSACTION Ready ...` (FWSEC + TU116 Booter + payload)
-3. `HANDOFF_CLEANUP PRE ... SEC2_EXCI=00900100 SEC2_MBOX1=00000001 SEC2_RPLM=000000ff`
-4. `HANDOFF_CLEANUP RESET ... exci=00000000 mbox0=00000000 mbox1=00000000 bootvec=00000000`
-5. `HANDOFF_CLEANUP POST ... WPR2=1ffffe00/00000000 SEC2_EXCI=00000000 ...`
-6. `FUSE_DISPLAY_V2 READY devid=2189 sms=24 swap=false`
-7. `CMPUNLOCKER-FUSE: RESULT Ok(()) LCAP=00453d02 ... gpu_tls=false port_tls=false`
-8. `CMPUNLOCKER: HANDOFF_READY Full` -> chainloads Windows Boot Manager.
+2. `CMPUNLOCKER-FUSE: FULL=true` + `TRANSACTION Ready`
+3. `FUSE_GATE ... XVE_B_PLM before=ffffffff ...` (left open by stage 1)
+4. `FUSE_DISPLAY ran=true ...` + `CMPUNLOCKER-FUSE: RESULT Ok(()) LCAP=00453d03 ... gpu_tls=true port_tls=true retrain=<true|false>` (Gen3 policy/TLS re-applied)
+5. `FUSE_DISPLAY_V2 READY devid=2189 sms=24 swap=false`
+6. `HANDOFF_CLEANUP PRE/RESET/POST ...` (5-write cleanup)
+7. `CMPUNLOCKER: HANDOFF_READY Full` -> chainloads Windows Boot Manager.
+
+With `GEN3.CFG=0` (old single-EFI behaviour) only the display-stage log is written
+(`CMPUNLOCKER-FUSE: RESULT ... gpu_tls=false port_tls=false`). In both modes
+Windows starts in the same boot with the GPU OK (see `../scripts/README.md` for
+the boot persistence task).
 
 Then Windows starts in the same boot with the GPU OK (see
 `../scripts/README.md` for the boot persistence task).

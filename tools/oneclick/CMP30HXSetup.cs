@@ -1,4 +1,4 @@
-// CMP 30HX display unlock - "double-click and go" GUI installer.
+﻿// CMP 30HX display unlock - "double-click and go" GUI installer.
 //
 // Put CMP30HX-Setup.exe in the repository root (next to OneClick-Install.cmd).
 // Double-click it: UAC prompt (manifest requireAdministrator) -> it looks for a
@@ -55,6 +55,9 @@ class MainForm : Form
     Button btnOpenLog;
     Button btnRestore;
     CheckBox chkTpc;
+    CheckBox chkRebar;
+    CheckBox chkSign;
+    CheckBox chkEfiGen3;
     string repoDir;
     string vbios;
     string logFile;
@@ -64,6 +67,9 @@ class MainForm : Form
     bool autoRestore;
     bool skipConfirm;
     bool startTpc;
+    bool startRebar;
+    bool startSign;
+    bool startEfiGen3 = true;
     bool autoResumed;
     int exitCode = -1;
     StreamWriter logWriter;
@@ -78,6 +84,12 @@ class MainForm : Form
         //   --yes               skip the restore confirmation dialog
         //   --tpc               opt in to the optional TPC/SM core unlock (开核; default OFF)
         //   --no-tpc            keep the TPC/SM core unlock OFF (default; kept for compatibility)
+        //   --rebar             opt in to the experimental 8 GiB ReBAR (default OFF)
+        //   --no-rebar          keep ReBAR OFF (default)
+        //   --sign-efi          opt in to Secure Boot self-signing (default OFF)
+        //   --no-sign-efi       keep the EFI unsigned (default)
+        //   --efi-gen3          EFI-stage Gen3 chain BOOTX64.EFI -> DISPLAY.EFI (default ON)
+        //   --no-efi-gen3       disable the EFI Gen3 stage (Gen3 via Windows task only)
         if (args != null)
         {
             foreach (string a in args)
@@ -86,6 +98,12 @@ class MainForm : Form
                 else if (a == "--yes") skipConfirm = true;
                 else if (a == "--no-tpc") startTpc = false;
                 else if (a == "--tpc") startTpc = true;
+                else if (a == "--no-rebar") startRebar = false;
+                else if (a == "--rebar") startRebar = true;
+                else if (a == "--no-sign-efi") startSign = false;
+                else if (a == "--sign-efi") startSign = true;
+                else if (a == "--no-efi-gen3") startEfiGen3 = false;
+                else if (a == "--efi-gen3") startEfiGen3 = true;
                 else if (a == "--resume") autoResumed = true;
                 else if (File.Exists(a)) vbios = a;
             }
@@ -100,10 +118,10 @@ class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.1";
-        title.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.4";
+        title.Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold);
         title.AutoSize = true;
-        title.Location = new Point(18, 14);
+        title.Location = new Point(18, 10);
         Controls.Add(title);
 
         // Optional TPC/SM core unlock (开核). Default OFF (stock 22 SM); the user
@@ -113,24 +131,61 @@ class MainForm : Form
         chkTpc.Text = "开核：同时解锁 TPC/SM";
         chkTpc.AutoSize = false;
         chkTpc.Size = new Size(240, 24);
-        chkTpc.Location = new Point(560, 16);
+        chkTpc.Location = new Point(560, 4);
         chkTpc.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         chkTpc.Font = new Font("Microsoft YaHei UI", 9f);
         chkTpc.Checked = startTpc;
         Controls.Add(chkTpc);
 
+        // Optional experimental 8 GiB ReBAR (default OFF). The user must tick
+        // the box (or pass --rebar); unchecked writes EFI\40HX\REBAR.CFG = 0.
+        chkRebar = new CheckBox();
+        chkRebar.Text = "ReBAR：8 GiB（实验性）";
+        chkRebar.AutoSize = false;
+        chkRebar.Size = new Size(240, 24);
+        chkRebar.Location = new Point(560, 28);
+        chkRebar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkRebar.Font = new Font("Microsoft YaHei UI", 9f);
+        chkRebar.Checked = startRebar;
+        Controls.Add(chkRebar);
+
+        // Optional Secure Boot self-signing (default OFF): signs the ESP EFI with
+        // a self-signed code-signing cert and exports CMP30HX-SB.cer; the user must
+        // append the cert to BIOS Authorized Signatures (db) before enabling
+        // Secure Boot.
+        chkSign = new CheckBox();
+        chkSign.Text = "Secure Boot：自签 EFI（高级）";
+        chkSign.AutoSize = false;
+        chkSign.Size = new Size(240, 24);
+        chkSign.Location = new Point(560, 52);
+        chkSign.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkSign.Font = new Font("Microsoft YaHei UI", 9f);
+        chkSign.Checked = startSign;
+        Controls.Add(chkSign);
+
+        // EFI-stage Gen3 (default ON): BOOTX64.EFI = Gen3 stage -> DISPLAY.EFI = display stage.
+        chkEfiGen3 = new CheckBox();
+        chkEfiGen3.Text = "EFI Gen3 阶段（推荐）";
+        chkEfiGen3.AutoSize = false;
+        chkEfiGen3.Size = new Size(240, 24);
+        chkEfiGen3.Location = new Point(560, 76);
+        chkEfiGen3.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        chkEfiGen3.Font = new Font("Microsoft YaHei UI", 9f);
+        chkEfiGen3.Checked = startEfiGen3;
+        Controls.Add(chkEfiGen3);
+
         Label sub = new Label();
         sub.Text = "不改 BIOS、不写熔丝。自动找/抓 VBIOS 并安装；装好后可随时点右下角“恢复原状”还原（保留 VBIOS 备份）。";
         sub.AutoSize = true;
         sub.ForeColor = Color.DimGray;
-        sub.Location = new Point(20, 48);
+        sub.Location = new Point(20, 104);
         Controls.Add(sub);
 
         statusLabel = new Label();
         statusLabel.Text = "准备中...";
         statusLabel.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
         statusLabel.AutoSize = true;
-        statusLabel.Location = new Point(20, 78);
+        statusLabel.Location = new Point(20, 126);
         statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
         Controls.Add(statusLabel);
 
@@ -141,8 +196,8 @@ class MainForm : Form
         logBox.WordWrap = false;
         logBox.Font = new Font("Consolas", 9f);
         logBox.BackColor = Color.FromArgb(250, 250, 250);
-        logBox.Location = new Point(20, 108);
-        logBox.Size = new Size(780, 380);
+        logBox.Location = new Point(20, 148);
+        logBox.Size = new Size(780, 340);
         logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(logBox);
 
@@ -314,6 +369,32 @@ class MainForm : Form
                 "开核提醒", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (tpc != DialogResult.Yes) chkTpc.Checked = false;
         }
+        // ReBAR 提醒（实验性，默认关）：勾选时安装前确认一次。
+        if (chkRebar.Checked && !skipConfirm && !autoResumed)
+        {
+            DialogResult rb = MessageBox.Show(this,
+                "你勾选了“ReBAR：8 GiB（实验性）”。\r\n\r\n" +
+                "• 只对 30HX 的 BAR1 做 8 GiB 重定位（EFI 阶段，易失；不改 BIOS、不刷写）；\r\n" +
+                "• 需要 BIOS 打开 Above 4G Decoding，并有 8 GiB 对齐的空闲 64 位 MMIO 空间，否则 EFI 会跳过（保持原 BAR）；\r\n" +
+                "• 属于实验功能，可能与部分主板/驱动不兼容；万一开启后系统进不去，可在 WinRE 里删除 ESP 的 \\EFI\\40HX\\REBAR.CFG 或重跑安装器取消勾选；\r\n" +
+                "• 不想要 ReBAR 请点“否”，本次不启用。\r\n\r\n" +
+                "确认启用 ReBAR 并继续安装？",
+                "ReBAR 提醒", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (rb != DialogResult.Yes) chkRebar.Checked = false;
+        }
+        // Secure Boot 自签提醒（默认关）：勾选时安装前确认一次。
+        if (chkSign.Checked && !skipConfirm && !autoResumed)
+        {
+            DialogResult sg = MessageBox.Show(this,
+                "你勾选了“Secure Boot：自签 EFI（高级）”。\r\n\r\n" +
+                "• 安装器会生成一张自签代码签名证书（本地计算机\\个人，CN=CMP30HX-EFI-SelfSign），用它给 ESP 上的显示 EFI 签名，并导出公钥证书到 C:\\ProgramData\\cmp-display\\CMP30HX-SB.cer；\r\n" +
+                "• 仅签名还不够：必须进 BIOS → Key Management → Secure Boot → Authorized Signatures (db) → Append，把这个 .cer 加进去（菜单灰色时通常要先清 PK / 进入 Setup Mode），然后才能开启 Secure Boot；\r\n" +
+                "• 不同主板菜单名不同；证书追加后不要从 Windows 证书存储里删掉它（重签会复用它）；\r\n" +
+                "• 不会自动改 BIOS 的 Secure Boot 设置；不勾选则保持未签名（Secure Boot 需关闭）。\r\n\r\n" +
+                "确认启用 Secure Boot 自签并继续安装？",
+                "Secure Boot 自签提醒", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (sg != DialogResult.Yes) chkSign.Checked = false;
+        }
         bool autoDump = (vbios == null || !File.Exists(vbios));
 
         string work = @"C:\ProgramData\cmp-display\work";
@@ -333,23 +414,29 @@ class MainForm : Form
             AppendLog("VBIOS: " + vbios);
         }
         AppendLog("开核 (TPC/SM): " + (chkTpc.Checked ? "ON（解锁非缺陷 TPC）" : "OFF（默认，保持原厂熔丝配置）"));
+        AppendLog("ReBAR 8 GiB (实验性): " + (chkRebar.Checked ? "ON（需要 BIOS Above 4G Decoding + 8 GiB 对齐 MMIO）" : "OFF（默认）"));
+        AppendLog("Secure Boot 自签 EFI: " + (chkSign.Checked ? "ON（装好后需把 CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)）" : "OFF（默认，EFI 未签名，Secure Boot 需关闭）"));
+        AppendLog("EFI Gen3 阶段: " + (chkEfiGen3.Checked ? "ON（BOOTX64.EFI = Gen3 阶段 -> DISPLAY.EFI = 显示阶段 -> Windows）" : "OFF（只用 Windows 任务设 Gen3）"));
         AppendLog("日志 : " + logFile);
         AppendLog("");
 
         string tpcArg = chkTpc.Checked ? " -TpcUnlock" : " -NoTpcUnlock";
+        string rebarArg = chkRebar.Checked ? " -Rebar" : " -NoRebar";
+        string signArg = chkSign.Checked ? " -SignEfi" : " -NoSignEfi";
+        string efiGen3Arg = chkEfiGen3.Checked ? "" : " -NoEfiGen3";
         string extraArgs;
         if (autoDump)
         {
             // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
             // registers a one-shot AtLogon task that relaunches this exe with --resume.
             // Carry the 开核 choice over to the resumed run with --no-tpc.
-            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc");
+            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3");
             extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") +
-                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg;
+                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + signArg + efiGen3Arg;
         }
         else
         {
-            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg;
+            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + signArg + efiGen3Arg;
         }
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" +
                        builder.Replace("'", "''") + "'" + extraArgs;
@@ -397,7 +484,8 @@ class MainForm : Form
                 "恢复原状（卸载显示解锁）将：\r\n\r\n" +
                 "  • 移除开机运行的解锁 EFI 与一次性启动项（BootNext）\r\n" +
                 "  • 删除计划任务 CMP30HX-DisplayBootNext / CMP30HX-Gen3Speed（及残留的 CMP30HX-DumpResume）\r\n" +
-                "  • 还原显卡注册表显示 profile（vbios 覆盖等）\r\n\r\n" +
+                "  • 还原显卡注册表显示 profile（vbios 覆盖等），并移除 EFI 分区上的 TPC.CFG / REBAR.CFG 策略文件\r\n" +
+                "  • 自签证书（CMP30HX-SB.cer 与本地证书存储）会保留，方便以后重签\r\n\r\n" +
                 "你自己的 VBIOS 备份（C:\\ProgramData\\cmp-display\\vbios.rom）会保留，之后仍可一键重新安装。\r\n" +
                 "恢复后需要重启电脑才会回到未解锁状态。继续恢复？",
                 "CMP 30HX 恢复原状", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);

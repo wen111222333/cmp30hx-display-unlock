@@ -11,12 +11,12 @@ CMP 30HX 显示解锁：检查与修复（check_and_fix.ps1）
 
   修复类：
   - 释放残留/多余的 ESP 盘符（Q:/R:/S:/T: 等指向 EFI 系统分区的盘符）
-  - 补写缺失的 \EFI\40HX\TPC.CFG（默认 =0 原厂 22 SM）
+  - 补写缺失的 \EFI\40HX\TPC.CFG（默认 =0 原厂 22 SM）、\EFI\40HX\REBAR.CFG（默认 =0 关闭 ReBAR）与 \EFI\40HX\GEN3.CFG（EFI Gen3 阶段，默认 =1；旧版无 DISPLAY.EFI 时写 =0）
   - 补写/纠正 GPU 注册表 profile（DisplayConfig 键 + vbios 覆盖，并清掉残留旧键/高危键）
   - 重新注册/启用 CMP30HX-DisplayBootNext、CMP30HX-Gen3Speed 计划任务
   - 禁用冲突的第三方任务（Gen2 AIO、rommel、CMP30HXUnlocker、AutoHeal 等）
   - 重新执行 display_bootnext_arm.py，重新布防下一次 BootNext
-  - 立刻调用 CMP30HX-Gen3Set.exe --gen 3 尝试把链路拉到 Gen3
+  - 立刻调用 CMP30HX-Gen3Set.exe 尝试把链路拉到 Gen3（或按 set_pcie_gen.ps1 设置的 Gen2 模式）
 
   只能人工处理的（会明确列出）：
   - 主板固件不执行 BootNext（需要在启动菜单手动选 CMP30HX NOFLR Display，或在 BIOS 把该启动项置顶）
@@ -80,12 +80,12 @@ elseif ($cur -match 'winload\.exe') { Manual '当前是 Legacy/BIOS 启动：解
 else { Info '启动方式: 未能判断（请看报告里的 bcdedit 输出）' }
 try {
     $sb = Confirm-SecureBootUEFI -ErrorAction Stop
-    if ($sb) { Manual 'Secure Boot = 开启：未签名的显示 EFI 会被固件拦截。请进 BIOS 关闭 Secure Boot 后重启（或自行签名 EFI）。' }
+    if ($sb) { Manual 'Secure Boot = 开启：未签名的显示 EFI 会被固件拦截。请在 BIOS 关闭 Secure Boot 后重启；或重跑安装器勾选「Secure Boot 自签 EFI」，再把 C:\ProgramData\cmp-display\CMP30HX-SB.cer 加入 BIOS 的 Authorized Signatures (db) 后再开启 Secure Boot。' }
     else { Info 'Secure Boot = 关闭（正常）' }
 } catch { Info 'Secure Boot 状态读取失败（通常表示 Legacy 启动或不支持该命令）' }
 
 # ============================================================
-Sec '2. ESP 盘符 / EFI 文件 / TPC.CFG / EFI 日志'
+Sec '2. ESP 盘符 / EFI 文件 / TPC.CFG / REBAR.CFG / GEN3.CFG / EFI 日志'
 
 function Get-EspPartition {
     Get-Partition -ErrorAction SilentlyContinue |
@@ -137,6 +137,15 @@ try {
             $fi = Get-Item -LiteralPath $efi
             Info ("ESP EFI: {0} len={1} mtime={2}" -f $efi, $fi.Length, $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
             if ($fi.Length -lt 100000) { Manual 'ESP 上的 BOOTX64.EFI 大小异常（可能损坏），请重跑 CMP30HX-Setup.exe 安装。' } else { $efiOk = $true }
+            try {
+                $esig = Get-AuthenticodeSignature -FilePath $efi -ErrorAction Stop
+                if ($esig -and $esig.SignerCertificate) {
+                    Info ("ESP EFI 签名: 有签名（" + $esig.SignerCertificate.Subject + "，Windows 信任状态=" + $esig.Status + "）")
+                    if ($esig.SignerCertificate.Subject -eq 'CN=CMP30HX-EFI-SelfSign') { Info '  Secure Boot 自签证书: C:\ProgramData\cmp-display\CMP30HX-SB.cer（需已在 BIOS Authorized Signatures (db) 中追加）' }
+                } else {
+                    Info 'ESP EFI 签名: 未签名（Secure Boot 开启时会被固件拦截；需关闭 Secure Boot，或安装器勾选自签 + BIOS db 追加 CMP30HX-SB.cer）'
+                }
+            } catch { }
         } else {
             Manual 'ESP 上没有 \EFI\30HX\BOOTX64.EFI：显示 EFI 没装好/被删了，请重跑 CMP30HX-Setup.exe 安装。'
         }
@@ -154,6 +163,49 @@ try {
                 Fixed '补写 \EFI\40HX\TPC.CFG = 0（原厂 22 SM；要开核请重跑安装器并勾选开核）'
             } catch { Manual ('TPC.CFG 写入失败: ' + $_.Exception.Message) }
         }
+        # REBAR.CFG (8 GiB BAR1 opt-in; missing = off; keep an explicit =1)
+        $rebarTxt = ''
+        $rebarCfg = Join-Path $tpcDir 'REBAR.CFG'
+        if (Test-Path -LiteralPath $rebarCfg) { $rebarTxt = ((Get-Content -LiteralPath $rebarCfg -Raw -ErrorAction SilentlyContinue) + '').Trim() }
+        if ($rebarTxt -eq 'CMP40HX_REBAR_V1=1' -or $rebarTxt -eq 'CMP40HX_REBAR_V1=0') {
+            Info ("REBAR.CFG = " + $rebarTxt)
+        } else {
+            try {
+                New-Item -ItemType Directory -Force -Path $tpcDir | Out-Null
+                [IO.File]::WriteAllText($rebarCfg, "CMP40HX_REBAR_V1=0`n", [Text.Encoding]::ASCII)
+                $rebarTxt = 'CMP40HX_REBAR_V1=0'
+                Fixed '补写 \EFI\40HX\REBAR.CFG = 0（默认关 ReBAR；要启用 8 GiB ReBAR 请重跑安装器并勾选）'
+            } catch { Manual ('REBAR.CFG 写入失败: ' + $_.Exception.Message) }
+        }
+        # GEN3.CFG (EFI Gen3 stage: stage 1 BOOTX64.EFI -> DISPLAY.EFI -> Windows)
+        $gen3Txt = ''
+        $gen3Cfg = Join-Path $tpcDir 'GEN3.CFG'
+        $displayEfi = "$e\EFI\30HX\DISPLAY.EFI"
+        $hasDisplayEfi = Test-Path -LiteralPath $displayEfi
+        if (Test-Path -LiteralPath $gen3Cfg) { $gen3Txt = ((Get-Content -LiteralPath $gen3Cfg -Raw -ErrorAction SilentlyContinue) + '').Trim() }
+        if ($gen3Txt -eq 'CMP40HX_EFI_GEN3_V1=1' -or $gen3Txt -eq 'CMP40HX_EFI_GEN3_V1=0') {
+            Info ("GEN3.CFG = " + $gen3Txt)
+        } else {
+            try {
+                New-Item -ItemType Directory -Force -Path $tpcDir | Out-Null
+                if ($hasDisplayEfi) {
+                    [IO.File]::WriteAllText($gen3Cfg, "CMP40HX_EFI_GEN3_V1=1`n", [Text.Encoding]::ASCII)
+                    $gen3Txt = 'CMP40HX_EFI_GEN3_V1=1'
+                    Fixed '补写 \EFI\40HX\GEN3.CFG = 1（EFI Gen3 阶段：BOOTX64.EFI -> DISPLAY.EFI；重启后生效）'
+                } else {
+                    [IO.File]::WriteAllText($gen3Cfg, "CMP40HX_EFI_GEN3_V1=0`n", [Text.Encoding]::ASCII)
+                    $gen3Txt = 'CMP40HX_EFI_GEN3_V1=0'
+                    Fixed '补写 \EFI\40HX\GEN3.CFG = 0（未发现 DISPLAY.EFI，先不启用 EFI Gen3 阶段；重跑安装器可启用）'
+                }
+            } catch { Manual ('GEN3.CFG 写入失败: ' + $_.Exception.Message) }
+        }
+        if ($gen3Txt -eq 'CMP40HX_EFI_GEN3_V1=1' -and -not $hasDisplayEfi) {
+            try {
+                Copy-Item -LiteralPath "$e\EFI\30HX\BOOTX64.EFI" -Destination $displayEfi -Force
+                $hasDisplayEfi = $true
+                Fixed '补齐 \EFI\30HX\DISPLAY.EFI（EFI Gen3 阶段的第二级显示 EFI；与 BOOTX64.EFI 同一文件）'
+            } catch { Manual ('DISPLAY.EFI 补齐失败: ' + $_.Exception.Message + '；请重跑安装器，否则 Gen3 阶段找不到第二级 EFI，会退回固件直接启动 Windows（没有显示解锁）。') }
+        }
         # EFI logs vs this boot
         $logsDir = "$e\EFI\40HX\LOGS"
         $newest = $null
@@ -169,6 +221,15 @@ try {
             try { $txt = Get-Content -LiteralPath $newest.FullName -Raw -ErrorAction SilentlyContinue } catch { }
             $script:NewestLogText = [string]$txt
             $script:NewestLogName = $newest.Name
+            $script:PrevLogText = ''
+            $script:PrevLogName = ''
+            try {
+                $allLogs = @(Get-ChildItem -LiteralPath $logsDir -Filter 'L*.LOG' -Force -ErrorAction SilentlyContinue | Sort-Object Name)
+                if ($allLogs.Count -ge 2) {
+                    $script:PrevLogName = $allLogs[-2].Name
+                    $script:PrevLogText = [string](Get-Content -LiteralPath $allLogs[-2].FullName -Raw -ErrorAction SilentlyContinue)
+                }
+            } catch { }
             if ($newest.LastWriteTime -ge $lastBoot.AddMinutes(-3)) {
                 $efiLogRanThisBoot = $true
                 Info '本次开机 EFI 有运行。'
@@ -216,7 +277,11 @@ if (-not $classKey) {
     foreach ($kv in $expected.GetEnumerator()) {
         $curVal = (Get-ItemProperty -Path $classKey -Name $kv.Key -ErrorAction SilentlyContinue).$($kv.Key)
         if ($null -eq $curVal -or [int64]$curVal -ne [int64]$kv.Value) {
-            try { Set-ItemProperty -Path $classKey -Name $kv.Key -Value ([int]$kv.Value) -Type DWord -ErrorAction Stop; $fixedKeys++ } catch { $keyFail++ }
+            try { Set-ItemProperty -Path $classKey -Name $kv.Key -Value ([int]$kv.Value) -Type DWord -ErrorAction Stop; $fixedKeys++
+                if ($kv.Key -eq 'RMPcieLinkSpeed' -and $null -ne $curVal -and (([int64]$curVal -band 0xFFFFFFFF) -eq 2147483657)) {
+                    Fixed '纠正 RMPcieLinkSpeed：0x80000009（常见于旧 Gen2 方案/越南 Gen2 锁速，会限制链路）→ 5'
+                }
+            } catch { $keyFail++ }
         }
     }
     if ($fixedKeys -gt 0) { Fixed ("补齐/纠正 GPU 显示 profile 注册表键 " + $fixedKeys + " 项") }
@@ -291,6 +356,16 @@ if ($efiLogRanThisBoot) {
         if ($lt -notmatch 'HANDOFF_READY') {
             Manual '本次开机 EFI 运行了，但日志里没有 HANDOFF_READY：EFI 交接失败（把桌面诊断报告发给作者，或发最新 L*.LOG）。'
         }
+        $rbl = @($lt -split "`r?`n" | Where-Object { $_ -match 'CMPUNLOCKER-REBAR:' } | ForEach-Object { $_.Trim() })
+        if ($rbl.Count -gt 0) {
+            Info ("EFI 日志 ReBAR: " + (($rbl | Select-Object -Last 3) -join '  ||  '))
+            $rbAll = ($rbl -join ' ')
+            if (($rbAll -match 'requested=true') -and ($rbAll -match 'SKIPPED|FAILED')) {
+                Manual 'REBAR.CFG=1，但 EFI 日志里 ReBAR 被跳过/失败（SKIPPED/FAILED）：可能需要 BIOS 打开 Above 4G Decoding 并留出 8 GiB 对齐的空闲 64 位 MMIO 空间；原 BAR 保持不变，不影响使用；不需要 ReBAR 可重跑安装器取消勾选。'
+            } elseif ($rbAll -match 'requested=true') {
+                Info 'ReBAR 已请求（REBAR.CFG=1），看下面 BAR1 是否变成 8 GiB。'
+            }
+        }
     }
     if ($act -and ($act -ne 'Enabled')) {
         if ($att -eq 'No') {
@@ -298,6 +373,49 @@ if ($efiLogRanThisBoot) {
         } else {
             Manual ("本次开机显示 EFI 已运行，但 Display Active=" + $act + "：把桌面上的诊断报告发给作者定位。")
         }
+    }
+}
+
+# ReBAR / BAR1 / media readout (independent of the EFI log time)
+$bar1MiB = -1
+try {
+    if (Test-Path -LiteralPath $smiExe) {
+        $mem = (& $smiExe -q -d MEMORY 2>$null | Out-String)
+        $mm = [regex]::Match($mem, 'BAR1 Memory Usage\s*\r?\n\s*Total\s*:\s*(\d+)\s*MiB')
+        if ($mm.Success) { $bar1MiB = [int]$mm.Groups[1].Value }
+    }
+} catch { }
+if ($bar1MiB -ge 0) {
+    if ($bar1MiB -ge 1024) { Info ("BAR1 = {0} MiB（8 GiB ReBAR 已生效）" -f $bar1MiB) }
+    else {
+        Info ("BAR1 = {0} MiB（ReBAR 未生效 / 未启用）" -f $bar1MiB)
+        if ($rebarTxt -eq 'CMP40HX_REBAR_V1=1') {
+            Manual ("REBAR.CFG=1，但 BAR1 仍只有 {0} MiB：ReBAR 没有生效（可能 BIOS 未开 Above 4G Decoding、没有 8 GiB 对齐的空闲 MMIO 空间，或本次开机 EFI 没跑）。原 BAR 不受影响；不需要 ReBAR 可重跑安装器取消勾选。" -f $bar1MiB)
+        }
+    }
+}
+$mediaList = @()
+foreach ($d in 'nvcuvid.dll', 'nvEncodeAPI64.dll') {
+    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot ("System32\" + $d))) { $mediaList += ($d + '=有') } else { $mediaList += ($d + '=缺失') }
+}
+Info ("媒体引擎用户态: " + ($mediaList -join ' ') + "（EFI 已清 NVDEC/NVENC/VIDEO 禁用熔丝影子）")
+if ($script:PrevLogText -and ([string]$script:PrevLogText -match 'FLR=gen3-stage')) {
+    $p3 = @([string]$script:PrevLogText -split "`r?`n" | Where-Object { $_ -match 'FLR=gen3-stage|CMPUNLOCKER-GEN3STAGE|CMPUNLOCKER-FUSE: RESULT|FUSE_GATE XVE_B|FUSE_GATE XP3G' } | ForEach-Object { $_.Trim() })
+    Info ("EFI Gen3 阶段日志 (" + $script:PrevLogName + "): " + (($p3 | Select-Object -Last 3) -join '  ||  '))
+    if ([string]$script:PrevLogText -match 'CMPUNLOCKER-FLR: POST_GEN3 FAILED') {
+        Manual 'EFI Gen3 阶段的 post-Gen3 FLR 失败（日志 POST_GEN3 FAILED）：EFI 会退回固件直接启动 Windows（本次没有显示解锁）；请把诊断报告发给作者，或用安装器取消 EFI Gen3 阶段后重装（-NoEfiGen3）。'
+    }
+} elseif ($gen3Txt -eq 'CMP40HX_EFI_GEN3_V1=1') {
+    Info 'GEN3.CFG=1，但最近两份 EFI 日志里没看到 Gen3 阶段标记（可能还没重启，或 ESP 上的 EFI 仍是旧版；重装并重启后再看）。'
+}
+if ($script:NewestLogText -and ($gen3Txt -eq 'CMP40HX_EFI_GEN3_V1=1')) {
+    $nlt = [string]$script:NewestLogText
+    if ($nlt -match 'CMPUNLOCKER-FUSE: RESULT[^\r\n]*LCAP=00453d0[3-9a-fA-F][^\r\n]*gpu_tls=true[^\r\n]*port_tls=true') {
+        Info '本次开机显示阶段日志: Gen3 策略/TLS 已生效（LCAP 已是 Gen3 能力，gpu_tls=true port_tls=true）——EFI 阶段已把 GPU/根端口链路公告为 Gen3 能力；实际链路速度由 Windows 任务/驱动训练（见 gen3-set.log）。'
+    } elseif ($nlt -match 'CMPUNLOCKER-FUSE: RESULT[^\r\n]*gpu_tls=true') {
+        Info '本次开机显示阶段日志: gpu_tls=true 但 LCAP 还不是 Gen3 能力（XVE 策略可能没写进去）；Gen3 由 Windows 任务兜底。'
+    } else {
+        Info '本次开机显示阶段日志: Gen3 策略未在显示阶段生效（gpu_tls=false）；Gen3 由 Windows 任务兜底（若 RM 也只给 Gen1/Gen2，请把报告发给作者）。'
     }
 }
 
@@ -349,17 +467,35 @@ try {
     } elseif (-not $t) {
         $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
         $t1 = New-ScheduledTaskTrigger -AtStartup
-        $t2 = New-ScheduledTaskTrigger -AtLogOn; $t2.Delay = 'PT15S'
-        Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger @($t1, $t2) -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3; falls back to Gen2)' | Out-Null
-        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2）'
+        $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
+        $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
+        $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
+        Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger @($t1, $t2, $t3, $t4) -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3; falls back to Gen2)' | Out-Null
+        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2 + 延迟重试触发器）'
     } elseif ($t.State -eq 'Disabled') {
         Enable-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -ErrorAction SilentlyContinue | Out-Null; Fixed '重新启用计划任务 CMP30HX-Gen3Speed'
     } else {
         $acts = @($t.Actions | ForEach-Object { ($_.Execute + ' ' + $_.Arguments) }) -join ' '
-        if ($acts -notmatch 'fallback-gen2') {
+        if ($acts -match '--gen\s+2\b') {
+            Info 'CMP30HX-Gen3Speed: 已注册且启用（Gen2 模式，保留 set_pcie_gen.ps1 的设置）'
+        } elseif ($acts -notmatch 'fallback-gen2') {
             $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
             try { Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -ErrorAction Stop | Out-Null; Fixed '更新 CMP30HX-Gen3Speed 任务参数：Gen3 不行时自动回退 Gen2（--fallback-gen2）' } catch { Manual ('更新 CMP30HX-Gen3Speed 任务参数失败: ' + $_.Exception.Message) }
         } else { Info 'CMP30HX-Gen3Speed: 已注册且启用（正常）' }
+        # Ensure the delayed retry triggers exist (boot+45s / logon+60s; older installs only had boot + logon+15s).
+        try {
+            $delays = @($t.Triggers | ForEach-Object { try { [string]$_.Delay } catch { '' } })
+            $has45 = ($delays -contains 'PT45S')
+            $has60 = ($delays -contains 'PT60S') -or ($delays -contains 'PT1M')
+            if ((-not $has45) -or (-not $has60)) {
+                $t1 = New-ScheduledTaskTrigger -AtStartup
+                $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
+                $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
+                $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
+                Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Trigger @($t1, $t2, $t3, $t4) -ErrorAction Stop | Out-Null
+                Fixed '更新 CMP30HX-Gen3Speed 触发器：增加延迟重试（开机+45s、登录+60s）'
+            }
+        } catch { }
     }
 } catch { Manual ('CMP30HX-Gen3Speed 检查/修复失败: ' + $_.Exception.Message) }
 
@@ -445,23 +581,51 @@ try {
 } catch { Manual ('清理残留 ESP 目录失败: ' + $_.Exception.Message) }
 
 # ============================================================
-Sec '5. 立刻尝试把 PCIe 拉到 Gen3'
+Sec '5. 立刻尝试调整 PCIe 链路（默认 Gen3，失败回退 Gen2；Gen2 模式由 set_pcie_gen.ps1 设置）'
 if (Test-Path -LiteralPath $gen3Exe) {
     try {
-        $o = & $gen3Exe --gen 3 --wait 20 --fallback-gen2 2>&1 | Out-String
+        $genMode = '3'
+        $genNowArgs = @('--gen', '3', '--wait', '20', '--fallback-gen2')
+        try {
+            $gt = Get-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -ErrorAction SilentlyContinue
+            if ($gt) {
+                $ga = @($gt.Actions | ForEach-Object { $_.Arguments }) -join ' '
+                if ($ga -match '--gen\s+2\b') { $genMode = '2'; $genNowArgs = @('--gen', '2', '--wait', '20') }
+            }
+        } catch { }
+        $alreadyGen3 = $false
+        if ($genMode -eq '2') {
+            $st = & $gen3Exe --status 2>&1 | Out-String
+            if ($st -match 'cur=Gen3') { $alreadyGen3 = $true }
+        }
+        if ($alreadyGen3) {
+            Info '链路当前已是 Gen3；set_pcie_gen.ps1 的 Gen2 模式会在下次重启后生效（RM 不支持在线降级 Gen3→Gen2）。'
+        } else {
+        $o = & $gen3Exe @genNowArgs 2>&1 | Out-String
         $code = $LASTEXITCODE
         foreach ($ln in (($o -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 5)) { Info ("  " + $ln.Trim()) }
         if ($code -eq 0 -and ($o -match 'falling back to Gen2|OK Gen2 active')) { Fixed 'Gen3 不可用，已回退把 PCIe 设为 Gen2 x16（约 6 GB/s）' }
+        elseif ($code -eq 0 -and $genMode -eq '2') { Fixed '已把 PCIe 链路设为 Gen2 x16（约 6 GB/s；set_pcie_gen.ps1 的 Gen2 模式）' }
         elseif ($code -eq 0) { Fixed '已通过 CMP30HX-Gen3Set.exe 把 PCIe 链路设到 Gen3 x16' }
+        elseif (($o -match 'cur=Gen1[^\r\n]*max=Gen3') -or ($o -match 'max=Gen3[^\r\n]*cur=Gen1')) {
+            Manual ("RM 显示链路能力为 Gen3（max=Gen3/cap=Gen3）但当前仍是 Gen1（Gen3Set exit=$code）：能力没问题，是 Windows 训练/请求没成功（SET_PCIE_SPEED 被拒绝 0x56/0x40、驱动未就绪或被安全软件拦截，或刚休眠恢复/省电掉速）。请重跑本工具或重启后再试，并查看 gen3-set.log 的 SET_PCIE_SPEED 返回码；若刚改过 BIOS/插槽，先彻底断电再开机。")
+        }
         elseif ($o -match 'max=Gen1|limited to PCIe Gen1') {
-            Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen1（Gen3Set exit=$code）：请把 30HX 插到主板直连的 PCIe x16 主插槽（不要用延长线/转接卡），BIOS 里 PCIe 速率设为 Auto/Gen3 后重启；若仍为 Gen1，请看上面的驱动警告。")
+            $lcapNote = ''
+            if ($script:NewestLogText -and ([string]$script:NewestLogText -match 'LCAP=00453d0[23]')) {
+                $lcapNote = '；但 EFI 日志里 LCAP 显示链路本身支持 Gen2/Gen3，更像插槽/转接卡/延长线/BIOS 限制（旧 Gen2 方案残留的 RMPcieLinkSpeed 已被本工具纠正）'
+            } else {
+                $lcapNote = '；EFI 日志里 LCAP 也没有显示 Gen2/Gen3 能力，更像插槽/BIOS 把链路锁在 Gen1'
+            }
+            Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen1（Gen3Set exit=$code$lcapNote）：请把 30HX 插到主板直连的 PCIe x16 主插槽（不要用延长线/转接卡），BIOS 里 PCIe 速率设为 Auto/Gen3 后重启；若仍为 Gen1，请看上面的驱动警告。")
         }
         elseif ($o -match 'max=Gen2|limited to PCIe Gen2') {
             Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen2（Gen3Set exit=$code）：Gen3 需要主板/插槽/延长线支持 8.0 GT/s。")
         }
         else {
             $tail = (($o -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)
-            Manual ("本次未能把 PCIe 拉到 Gen3（Gen3Set exit=$code）：" + ([string]$tail -replace '\s+', ' ') + "（重启后开机任务会再试）")
+            Manual ("本次未能把 PCIe 调整到目标（Gen$genMode，Gen3Set exit=$code）：" + ([string]$tail -replace '\s+', ' ') + "（重启后开机任务会再试）")
+        }
         }
     } catch { Manual ('运行 CMP30HX-Gen3Set.exe 失败: ' + $_.Exception.Message) }
 } else { Info '没有 CMP30HX-Gen3Set.exe，跳过' }
@@ -566,6 +730,15 @@ if ($null -ne $fwv) { W ("PEFirmwareType: $fwv  (2=UEFI, 1=Legacy/BIOS)") }
 Try-W { $sb = Confirm-SecureBootUEFI -ErrorAction Stop; W ("SecureBoot: $sb  (True=开启，会拦截未签名 EFI；False=关闭)") }
 W "--- powercfg /a"
 W (RunExe "$env:SystemRoot\System32\powercfg.exe" @('/a'))
+W '--- 省电 / 快速启动相关（Gen3 稳定性：安装器会关闭快速启动与 PCIe ASPM，卸载时恢复）'
+Try-W {
+    $hb = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -ErrorAction SilentlyContinue).HiberbootEnabled
+    W ("HiberbootEnabled = " + $(if ($null -eq $hb) { '(none)' } else { $hb }) + "  (0=快速启动关闭，1=开启)")
+    $pbk = 'C:\ProgramData\cmp-display\power-before-unlock.json'
+    if (Test-Path -LiteralPath $pbk) { W ('power-before-unlock.json: ' + ((Get-Content -LiteralPath $pbk -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' ').Trim()) } else { W 'power-before-unlock.json: (missing)' }
+    $pq = RunExe "$env:SystemRoot\System32\powercfg.exe" @('/query', 'SCHEME_CURRENT', 'SUB_PCIEXPRESS', 'ASPM')
+    W ((($pq -split "`r?`n") | Where-Object { $_ -match '0x[0-9a-fA-F]+|ASPM|Power Setting|电源设置' } | ForEach-Object { $_.Trim() }) -join "`r`n")
+}
 
 # ============================================================
 RSec '2. 显卡与驱动'
@@ -589,6 +762,8 @@ if (Test-Path -LiteralPath $smi) {
     $script:SmiText = $script:SmiText + "`r`n" + $q
     $sel = @($q -split "`r?`n" | Where-Object { $_ -match 'GSP Firmware Version|Display Active|Display Attached|Product Name|Driver Version|VBIOS Version|CUDA Version|Link Width|Link Gen|PCIe Generation' } | Select-Object -First 24)
     W (($sel -join "`r`n"))
+    W '--- nvidia-smi -q -d MEMORY（BAR1：启用 8 GiB ReBAR 后 Total 会明显变大）'
+    W (RunExe $smi @('-q', '-d', 'MEMORY'))
 } else { W 'nvidia-smi.exe not found' }
 
 # ============================================================
@@ -629,7 +804,8 @@ Try-W {
 RSec '4. 已安装文件 / EFI 分区内容'
 W '--- 本机 ProgramData 文件'
 foreach ($f in 'C:\ProgramData\cmp-display\30hx-display-override-final.rom', 'C:\ProgramData\cmp-display\30hx-display-override-build.rom', 'C:\ProgramData\cmp-display\vbios.rom',
-               'C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe', 'C:\ProgramData\cmp-display\display_autostart.ps1', 'C:\ProgramData\cmp-display\verify_display.ps1', 'C:\ProgramData\cmp-display\python-path.txt') {
+               'C:\ProgramData\cmp-display\CMP30HX-Gen3Set.exe', 'C:\ProgramData\cmp-display\display_autostart.ps1', 'C:\ProgramData\cmp-display\verify_display.ps1', 'C:\ProgramData\cmp-display\python-path.txt',
+               'C:\ProgramData\cmp-display\bench_gpu.py', 'C:\ProgramData\cmp-display\set_pcie_gen.ps1', 'C:\ProgramData\cmp-display\CMP30HX-SB.cer') {
     W (FileInfoLine $f)
 }
 
@@ -652,9 +828,21 @@ if ($espLetter) {
     $e = "${espLetter}:"
     W ("--- ESP 内容 (盘符 {0}{1})" -f $e, $(if ($mountedByUs) { '，本次临时挂载' } else { '' }))
     W (FileInfoLine "$e\EFI\30HX\BOOTX64.EFI")
+    W (FileInfoLine "$e\EFI\30HX\DISPLAY.EFI")
+    try {
+        if (Test-Path -LiteralPath "$e\EFI\30HX\BOOTX64.EFI") {
+            $es = Get-AuthenticodeSignature -FilePath "$e\EFI\30HX\BOOTX64.EFI" -ErrorAction Stop
+            if ($es -and $es.SignerCertificate) { W ("  BOOTX64.EFI signature: Signed  subject=" + $es.SignerCertificate.Subject + "  thumbprint=" + $es.SignerCertificate.Thumbprint + "  windowsTrust=" + $es.Status) }
+            else { W '  BOOTX64.EFI signature: NotSigned' }
+        }
+    } catch { }
     W (FileInfoLine "$e\EFI\30HX\VBIOSDUMP.EFI")
     W (FileInfoLine "$e\EFI\40HX\TPC.CFG")
     if (Test-Path -LiteralPath "$e\EFI\40HX\TPC.CFG") { W ("  TPC.CFG content: " + ((Get-Content -LiteralPath "$e\EFI\40HX\TPC.CFG" -Raw -ErrorAction SilentlyContinue) + '').Trim()) }
+    W (FileInfoLine "$e\EFI\40HX\REBAR.CFG")
+    if (Test-Path -LiteralPath "$e\EFI\40HX\REBAR.CFG") { W ("  REBAR.CFG content: " + ((Get-Content -LiteralPath "$e\EFI\40HX\REBAR.CFG" -Raw -ErrorAction SilentlyContinue) + '').Trim()) }
+    W (FileInfoLine "$e\EFI\40HX\GEN3.CFG")
+    if (Test-Path -LiteralPath "$e\EFI\40HX\GEN3.CFG") { W ("  GEN3.CFG content: " + ((Get-Content -LiteralPath "$e\EFI\40HX\GEN3.CFG" -Raw -ErrorAction SilentlyContinue) + '').Trim()) }
     W '--- \EFI\30HX 文件列表'
     Try-W { if (Test-Path -LiteralPath "$e\EFI\30HX") { Get-ChildItem -LiteralPath "$e\EFI\30HX" -Force | ForEach-Object { W ("  {0}  {1}  {2}" -f $_.Length, $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), $_.Name) } } else { W '  (missing)' } }
     W '--- \EFI\40HX\LOGS 文件列表（L*.LOG；最后一行日志的时间应 >= 本次开机时间）'
@@ -665,6 +853,7 @@ if ($espLetter) {
             W ("  count=" + $logs.Count)
             $logs | Select-Object -Last 12 | ForEach-Object { W ("  {0}  len={1}  mtime={2}" -f $_.Name, $_.Length, $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')) }
             if ($logs.Count -gt 0) { $script:NewestLogFile = $logs[-1].FullName; $script:NewestEspLogTime = $logs[-1].LastWriteTime }
+            if ($logs.Count -ge 2) { $script:PrevLogFile = $logs[-2].FullName }
         } else { W '  (目录不存在：EFI 从未在本机运行过，或 ESP 不对)' }
     }
     W ''
@@ -676,7 +865,14 @@ if ($espLetter) {
         Try-W { Get-Content -LiteralPath $script:NewestLogFile -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { W ("  " + $_) } }
         $txt = ''
         try { $txt = Get-Content -LiteralPath $script:NewestLogFile -Raw -ErrorAction SilentlyContinue } catch { }
-        W ("  [检查] 含 HANDOFF_READY=" + [bool]($txt -match 'HANDOFF_READY') + "  HANDOFF_OUT=" + [bool]($txt -match 'HANDOFF_OUT') + "  FLR=off=" + [bool]($txt -match 'FLR=off') + "  TPC=" + [bool]($txt -match 'CMPUNLOCKER-TPC') + "  CMPUNLOCKER-DISPLAY=" + [bool]($txt -match 'CMPUNLOCKER-DISPLAY') + "  CMP30HX-GEN3=" + [bool]($txt -match 'CMP30HX-GEN3'))
+        W ("  [检查] 含 HANDOFF_READY=" + [bool]($txt -match 'HANDOFF_READY') + "  HANDOFF_OUT=" + [bool]($txt -match 'HANDOFF_OUT') + "  FLR=off=" + [bool]($txt -match 'FLR=off') + "  TPC=" + [bool]($txt -match 'CMPUNLOCKER-TPC') + "  REBAR=" + [bool]($txt -match 'CMPUNLOCKER-REBAR') + "  REBAR_ON=[" + [bool]($txt -match 'CMPUNLOCKER-REBAR: POLICY[^\r\n]*requested=true') + "]  CMPUNLOCKER-DISPLAY=" + [bool]($txt -match 'CMPUNLOCKER-DISPLAY') + "  CMP30HX-GEN3=" + [bool]($txt -match 'CMP30HX-GEN3'))
+        if ($script:PrevLogFile) {
+            $ptxt = ''
+            try { $ptxt = Get-Content -LiteralPath $script:PrevLogFile -Raw -ErrorAction SilentlyContinue } catch { }
+            if ($ptxt -match 'FLR=gen3-stage|CMPUNLOCKER-GEN3STAGE') {
+                W ("  [检查] 上一份日志 " + [System.IO.Path]::GetFileName($script:PrevLogFile) + " 含 Gen3 阶段: GEN3STAGE=True  gpu_tls=" + [bool]($ptxt -match 'gpu_tls=true') + "  port_tls=" + [bool]($ptxt -match 'port_tls=true') + "  READY=" + [bool]($ptxt -match 'CMPUNLOCKER-GEN3STAGE: READY'))
+            }
+        }
     }
     if ($mountedByUs) {
         & mountvol.exe "$e" /D 2>$null | Out-Null
@@ -745,12 +941,30 @@ if (Test-Path -LiteralPath $verify) {
         W ("verify exit=" + $LASTEXITCODE + "  (0=PASS, 2=FAIL)")
     }
 } else { W '未找到 verify_display.ps1' }
+W ''
+W '--- bench_gpu.py（FP32 跑分 + 媒体 DLL / BAR1 自检，约 2 秒）'
+Try-W {
+    $bench = Join-Path $InstallDir 'bench_gpu.py'
+    if (-not (Test-Path -LiteralPath $bench)) { $bench = Join-Path $PSScriptRoot 'bench_gpu.py' }
+    $py2 = $null
+    foreach ($c in @((Join-Path $InstallDir 'python\python.exe'))) { if (Test-Path -LiteralPath $c) { $py2 = $c; break } }
+    if (-not $py2) {
+        $pf = Join-Path $InstallDir 'python-path.txt'
+        if (Test-Path -LiteralPath $pf) { $s = ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim(); if ($s -and (Test-Path -LiteralPath $s)) { $py2 = $s } }
+    }
+    if (-not $py2) { $cmd = Get-Command python.exe -ErrorAction SilentlyContinue; if ($cmd) { $py2 = $cmd.Source } }
+    if ($py2 -and (Test-Path -LiteralPath $bench)) {
+        $bo = & $py2 $bench 2 2>&1 | Out-String
+        W $bo.TrimEnd()
+        W ("bench exit=" + $LASTEXITCODE)
+    } else { W '未找到 python 或 bench_gpu.py，跳过' }
+}
 
 # ============================================================
 RSec '9. 自动判读（仅供参考，最终以日志为准）'
 Try-W {
     # Secure Boot
-    try { $sb2 = Confirm-SecureBootUEFI -ErrorAction Stop; if ($sb2) { W '· Secure Boot = 开启：未签名的 BOOTX64.EFI 会被固件拦截，请先在 BIOS 关闭 Secure Boot 或自签 EFI。' } else { W '· Secure Boot = 关闭（正常）。' } } catch { W '· Secure Boot 状态读取失败（可能是 Legacy 启动）。' }
+    try { $sb2 = Confirm-SecureBootUEFI -ErrorAction Stop; if ($sb2) { W '· Secure Boot = 开启：EFI 必须已用证书签名且该证书已在 BIOS db 中，否则会被固件拦截；未自签请关闭 Secure Boot，或重跑安装器勾选自签并把 C:\ProgramData\cmp-display\CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)。' } else { W '· Secure Boot = 关闭（正常）。' } } catch { W '· Secure Boot 状态读取失败（可能是 Legacy 启动）。' }
     # EFI log vs boot time
     $lastLogTime = $null
     if ($script:NewestEspLogTime) { $lastLogTime = $script:NewestEspLogTime }
@@ -769,11 +983,43 @@ Try-W {
     }
     if ($script:DangerFound) { W '· 检测到高危注册表键（见第 3 节）：请立即移除，否则可能蓝屏循环。' } else { W '· 未发现 RmDisableSec2/RMDisableAcr/RmAllowPrivSecDisabled/RmDisableFsp/RmDisableGsp 等高风险键。' }
     try {
+        $ck3 = $null
+        Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.PSChildName -match '^\d{4}$') {
+                $pp3 = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+                if ($pp3 -and (($pp3.MatchingDeviceId -match 'VEN_10DE&DEV_2189') -or ($pp3.DriverDesc -match '30HX|2189'))) { $ck3 = $pp3 }
+            }
+        }
+        if ($ck3) {
+            $pls = $ck3.RMPcieLinkSpeed
+            if ($null -eq $pls) { W '· RMPcieLinkSpeed = (none)（期望 5；缺失时 RM 可能不启用 Gen3 策略，Check-And-Fix 会自动补齐）。' }
+            elseif (([int64]$pls -band 0xFFFFFFFF) -eq 2147483657) { W ('· RMPcieLinkSpeed = 0x{0:x8}（旧 Gen2 方案/越南 Gen2 的锁速值；期望 5，Check-And-Fix 会自动纠正）。' -f ([int64]$pls -band 0xFFFFFFFF)) }
+            elseif ([int64]$pls -ne 5) { W ('· RMPcieLinkSpeed = ' + $pls + '（期望 5）。') }
+        }
+    } catch { }
+    try {
         $gg = Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VEN_10DE&DEV_2189' } | Select-Object -First 1
         if ($gg) {
             if ($gg.Status -ne 'OK') { W ("· 30HX 设备状态 = " + $gg.Status + "（驱动未正常加载，可能为 Code 43；EFI 解锁仍可能已成功，先修驱动）。") }
             else { W '· 30HX 设备状态 = OK。' }
         } else { W '· 未找到在线的 30HX（10de:2189）显示设备。' }
+    } catch { }
+    try {
+        $rbCfgTxt = if ($rebarTxt) { $rebarTxt } else { '(missing=off)' }
+        $rbLog = ''
+        if ($script:NewestLogText) {
+            $rm = [regex]::Matches([string]$script:NewestLogText, 'CMPUNLOCKER-REBAR: ([^\r\n]+)')
+            if ($rm.Count -gt 0) { $rbLog = (($rm | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Last 2) -join ' || ') }
+        }
+        $bar1Txt = ''
+        if ($script:SmiText) {
+            $mm = [regex]::Match($script:SmiText, 'BAR1 Memory Usage\s*\r?\n\s*Total\s*:\s*(\d+)\s*MiB')
+            if ($mm.Success) {
+                $b1 = [int]$mm.Groups[1].Value
+                $bar1Txt = "；BAR1=" + $b1 + " MiB" + $(if ($b1 -ge 1024) { '（8 GiB ReBAR 已生效）' } else { '（未生效/未启用）' })
+            }
+        }
+        W ("· ReBAR: REBAR.CFG=" + $rbCfgTxt + $bar1Txt + $(if ($rbLog) { "；EFI 日志: " + $rbLog } else { "" }))
     } catch { }
     if ($script:SmiText -and ($script:SmiText -match 'NVIDIA-SMI has failed')) { W '· nvidia-smi 无法与 NVIDIA 驱动通信（驱动未运行/设备异常）。' }
 } catch { W ('自动判读异常: ' + $_.Exception.Message) }

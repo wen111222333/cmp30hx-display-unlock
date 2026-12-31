@@ -68,6 +68,30 @@ OFF: the card keeps the stock 22 SM (TPC.CFG=0).
 Keep the stock TPC/SM fuse configuration (TPC.CFG=0).  This is already the
 default; the switch is kept for compatibility with older callers.
 
+.PARAMETER Rebar
+Opt IN to the experimental 8 GiB ReBAR: writes EFI\40HX\REBAR.CFG=1 so the
+EFI relocates BAR1 to an 8 GiB-aligned 64-bit MMIO window when the firmware /
+BIOS provides one (Above 4G Decoding).  Default OFF (REBAR.CFG=0).
+
+.PARAMETER NoRebar
+Keep ReBAR OFF (REBAR.CFG=0, default).
+
+.PARAMETER SignEfi
+Opt IN to Secure Boot self-signing: sign the ESP EFI with a self-signed
+code-signing certificate (LocalMachine\My, CN=CMP30HX-EFI-SelfSign) and export
+the public cert to C:\ProgramData\cmp-display\CMP30HX-SB.cer.  You still have to
+append that .cer to Authorized Signatures (db) in BIOS Key Management before
+enabling Secure Boot.  Default OFF (unsigned EFI; keep Secure Boot disabled).
+
+.PARAMETER NoSignEfi
+Do not self-sign the EFI (default).
+
+.PARAMETER NoEfiGen3
+Disable the default EFI Gen3 stage (GEN3.CFG=0): BOOTX64.EFI runs the display
+stage directly and Gen3 is only requested by the Windows CMP30HX-Gen3Speed task.
+Default (switch absent): GEN3.CFG=1 -> BOOTX64.EFI (4-gate Gen3 policy/TLS +
+post-FLR) chains to DISPLAY.EFI (display unlock) -> Windows.
+
 .PARAMETER BooterBtl1
 Optional: a booter_load_tu11x.bin already downloaded (skips the nv-uefi-unlocker
 download/make-usbroot step).
@@ -77,6 +101,11 @@ Only build the EFI and print its path; do not run install_display.ps1.
 
 .PARAMETER SkipVerify
 Passed to install_display.ps1 (skip its post-install self-check).
+
+.PARAMETER NoPowerTweaks
+Do not disable Fast Startup / PCIe ASPM (install_display.ps1 -NoPowerTweaks).
+Default: installer disables both (original values saved to power-before-unlock.json
+and restored by uninstall_display.ps1).
 
 .PARAMETER ForceRebuild
 Re-download/re-extract nv-uefi-unlocker booter assets and rebuild the EFI
@@ -101,6 +130,12 @@ param(
     [string]$ResumeArgs = '--resume',
     [switch]$TpcUnlock,
     [switch]$NoTpcUnlock,
+    [switch]$Rebar,
+    [switch]$NoRebar,
+    [switch]$SignEfi,
+    [switch]$NoSignEfi,
+    [switch]$NoEfiGen3,
+    [switch]$NoPowerTweaks,
     [switch]$SkipInstall,
     [switch]$SkipVerify,
     [switch]$ForceRebuild
@@ -142,7 +177,7 @@ $PinBooter = 'BE0E00CA9379023438AD6466D9D9F38B2C97F694D54D154553E46479EDC96AF0'
 $PinRom = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
 $PinPayloadC = '46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267'
 $PinRomC = '8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee'
-$TestedEfiSha = 'F3132B44F8EB1B9431870FCFE8F8E04CDDE00BF53CCF3F1F91F5C76E775925D3'
+$TestedEfiSha = '39A16E719B22840E225E7882508EA6D2B92443248935D1DBEDD0E1674379291E'
 
 function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host ('[+] ' + $m) -ForegroundColor Green }
@@ -630,6 +665,9 @@ $unlockDir = Join-Path $srcDir 'windows\tools\unlock40x'
 $payloadDst = Join-Path $unlockDir 'v67_payload.bin'
 Invoke-Stream { & $py (Join-Path $repoRoot 'efi\make_payload.py') -o $payloadDst } 'make_payload.py'
 Assert-Sha $payloadDst $PinPayload 'V67 payload'
+$payloadGen3Dst = Join-Path $unlockDir 'v67_gen3.bin'
+Invoke-Stream { & $py (Join-Path $repoRoot 'efi\make_payload.py') --gen3 -o $payloadGen3Dst } 'make_payload.py --gen3'
+Assert-Sha $payloadGen3Dst '56E5ADDB843E5562DB9FA7B6DADE7B2BADEA08B4D03822BCCABCD09C26CED9D8' 'V67 Gen3 payload'
 Copy-Item -LiteralPath $fwsec -Destination (Join-Path $unlockDir 'fwsec_40hx_prod.bin') -Force
 if ((Get-FileHash -LiteralPath (Join-Path $unlockDir 'fwsec_40hx_prod.bin') -Algorithm SHA256).Hash -ne $fwsecSha) { Die 'fwsec_40hx_prod.bin copy mismatch' }
 Invoke-Stream { & $py (Join-Path $repoRoot 'efi\extract_booter_from_btl1.py') $booterBtl $unlockDir } 'extract_booter_from_btl1.py'
@@ -650,7 +688,7 @@ if (-not (Test-Path -LiteralPath $efiOut)) { Die "EFI output missing: $efiOut" }
 $efiLen = (Get-Item -LiteralPath $efiOut).Length
 $efiSha = (Get-FileHash -LiteralPath $efiOut -Algorithm SHA256).Hash
 Write-Host ("    built len={0} sha256={1}" -f $efiLen, $efiSha)
-if ($efiLen -ne 545792) { Write-Warning "unexpected EFI size $efiLen (tested build is 545792 bytes)" }
+if ($efiLen -ne 624128) { Write-Warning "unexpected EFI size $efiLen (tested build is 624128 bytes)" }
 if ($efiSha -ne $TestedEfiSha) {
     Write-Host "    note: sha differs from the tested build only in PE header timestamp bytes (expected for rebuilds)."
 }
@@ -670,6 +708,10 @@ $instArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $h
               '-EfiPath', $efiOut, '-StockVbios', $StockVbios)
 if ($SkipVerify) { $instArgs += '-SkipVerify' }
 if ($TpcUnlock -and -not $NoTpcUnlock) { $instArgs += '-TpcUnlock' }
+if ($Rebar -and -not $NoRebar) { $instArgs += '-Rebar' }
+if ($SignEfi -and -not $NoSignEfi) { $instArgs += '-SignEfi' }
+if ($NoEfiGen3) { $instArgs += '-NoEfiGen3' }
+if ($NoPowerTweaks) { $instArgs += '-NoPowerTweaks' }
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & powershell.exe @instArgs | ForEach-Object { Write-Host ("    " + $_) }
 $code = $LASTEXITCODE

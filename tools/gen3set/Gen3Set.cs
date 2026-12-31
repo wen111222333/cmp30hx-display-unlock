@@ -335,6 +335,16 @@ static class Gen3Set
         return true;
     }
 
+    // Target match: Gen3 target accepts Gen3..Gen6 (4.0+ also satisfies it);
+    // Gen2 target requires exactly Gen2 (2.5 GT/s), so "--gen 2" can also
+    // step a link that is currently Gen3 down to Gen2.
+    static bool AtTarget(uint targetGen, uint curSpeed)
+    {
+        if (curSpeed < 1 || curSpeed > 6) return false;
+        if (targetGen == 2) return curSpeed == 2;
+        return curSpeed >= targetGen;
+    }
+
     // One attempt across all adapters.  Returns: 1 = target Gen reached,
     // 0 = retry later (driver not ready / no GPU), -1 = hard failure,
     // 2 = read-only status reported.
@@ -432,9 +442,10 @@ static class Gen3Set
                                 if (link.CurSpeed >= 3 && link.CurSpeed <= 6) return 1;
                                 return 2;
                             }
-                            // Gen3 or Gen2 target: any trained speed >= targetGen (2..6)
-                            // counts as reached (Gen3 also satisfies a Gen2 target).
-                            if (link.CurSpeed >= targetGen && link.CurSpeed >= 2 && link.CurSpeed <= 6)
+                            // Gen3 target: any trained speed >= Gen3 counts as reached.
+                            // Gen2 target: only Gen2 itself counts (so an explicit
+                            // --gen 2 also downgrades a link that is currently Gen3).
+                            if (AtTarget(targetGen, link.CurSpeed))
                             {
                                 detail = "already at target: " + link.ToString();
                                 return 1;
@@ -462,7 +473,7 @@ static class Gen3Set
                             RmLink after;
                             bool okQ = QueryLink(s, hSub, out after);
                             string bounce = "";
-                            bool reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 2 && after.CurSpeed <= 6;
+                            bool reached = okQ && AtTarget(targetGen, after.CurSpeed);
                             if (!reached && targetGen == 3 && link.CurSpeed == 2)
                             {
                                 // Link came up at Gen2 (e.g. after a warm reset); RM can
@@ -476,7 +487,7 @@ static class Gen3Set
                                 s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, setBuf, out setSt);
                                 Thread.Sleep(250);
                                 okQ = QueryLink(s, hSub, out after);
-                                reached = okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 2 && after.CurSpeed <= 6;
+                                reached = okQ && AtTarget(targetGen, after.CurSpeed);
                                 bounce = string.Format(" [bounce Gen1: SET(1) status=0x{0:x}, SET(3) status=0x{1:x}]", st1, setSt);
                                 if (!reached)
                                 {
@@ -494,7 +505,7 @@ static class Gen3Set
                                 targetGen, setSt, link.ToString(), okQ ? after.ToString() : "query failed", bounce);
                             if (reached)
                                 return 1;
-                            if (setSt == 0 && okQ && after.CurSpeed >= targetGen && after.CurSpeed >= 2)
+                            if (setSt == 0 && okQ && AtTarget(targetGen, after.CurSpeed))
                                 return 1;
                             return 0; // retry later
                         }
