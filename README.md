@@ -17,7 +17,7 @@
 
 ## 验证结果
 
-测试机：ASUS CMP 30HX（VBIOS `90.16.58.00.21`，6 GiB）/ MSI H81M-E33（BIOS V6.8）/ i3-4160 / Windows 10 22H2 / NVIDIA 驱动 `621.72`（CPU-RM 模式）。完整记录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt) 与 [`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
+测试机：ASUS CMP 30HX（VBIOS `90.16.58.00.21`，6 GiB）/ MSI H81M-E33（BIOS V6.8）/ i3-4160 / Windows 10 22H2 / 驱动 `621.72`（32.0.16.2172，**修改版（魔改）驱动**：RainCandy，显示为 `CMP 30HX`、非 NVIDIA 原签；CPU-RM 模式）。完整记录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt) 与 [`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
 
 | 项目 | 结果 |
 |---|---|
@@ -34,7 +34,7 @@
 
 ## 快速开始（Windows）
 
-需要：Windows 10/11 64 位、已安装 NVIDIA 驱动、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
+需要：Windows 10/11 64 位、已安装 **修改版（魔改）NVIDIA 驱动**（实测用 RainCandy 621.72，显示为 `NVIDIA CMP 30HX (RainCandy Technology)`、CPU-RM 模式；**官方原签驱动未跑通本显示解锁，换了会 Code 43**）、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
 
 1. 从 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载 `cmp30hx-display-unlock.zip`，与附件 `SHA256SUMS.txt` 核对后解压到本地文件夹（不要在压缩包里直接双击）。
 2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”），点左下角 **“开始安装”**。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
@@ -139,7 +139,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | 其它解锁工具残留的 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等） | 备份到 `work\backup\esp-leftover-*\` 后移除（不动本仓库的 `\EFI\30HX`、`\EFI\40HX`） |
 | `BootNext` 没布防 | 重新执行 `display_bootnext_arm.py` |
 | PCIe 没到 Gen3 | 立刻用 `CMP30HX-Gen3Set.exe --gen 3 --wait 20 --fallback-gen2` 尝试拉起：Gen3 不行（插槽/芯片组/延长线只到 Gen2 或 Gen3 训练超时）会自动回退到 **Gen2 x16（约 6 GB/s）**；RM 报「只支持 Gen1」则给出换主插槽 / BIOS 设置 / 驱动提示。开机任务 `CMP30HX-Gen3Speed` 也带 `--fallback-gen2` |
-| 驱动 / 显示状态 / EFI 日志判读 | 读出本次 EFI 日志的 profile、`HANDOFF_READY` 等标记；检测到改名 / 非官方驱动、`Display Active` 非 Enabled、EFI 没交接成功时给出明确提示 |
+| 驱动 / 显示状态 / EFI 日志判读 | 读出本次 EFI 日志的 profile、`HANDOFF_READY` 等标记；检测到 30HX 设备状态非 OK（驱动未加载 / Code 43）、nvidia-smi 无法通信、与实测环境不同的驱动（如改名成 GTX 1660 SUPER）、`Display Active` 非 Enabled、EFI 没交接成功时给出明确提示 |
 
 ### ② 生成只读诊断报告
 
@@ -160,7 +160,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或在 BIOS 里把该启动项置顶
 - **ESP 没有 `BOOTX64.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`
 - **EFI 日志缺 `HANDOFF_READY`** → EFI 跑了但交接失败，附诊断报告
-- **检测到改名 / 非官方驱动（如 30HX 显示为 GTX 1660 SUPER）** → 本项目只在官方 621.72（CPU-RM）实测；DP 不亮或只有 Gen1 时请换官方驱动再试
+- **检测到与实测环境不同的驱动（如 30HX 在系统里显示为 GTX 1660 SUPER）** → **本解锁需要修改版（魔改）驱动**：实测用的是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，Atheros 改签，CPU-RM）；**官方原签驱动未跑通（装后通常 Code 43）**，不要在解锁状态下换官方驱动。不同修改版驱动的显示 / 链路行为可能不同，DP 不亮或只有 Gen1 时建议先用与实测相同的驱动版本对照
+- **30HX 设备状态不是 OK（驱动没加载 / 常见 Code 43）** → nvidia-smi 无法通信、`NvAdminDevice` 不可用，Gen3/Gen2 都设不了，但这不影响 EFI 解锁；请先在设备管理器看错误代码，换回能用的驱动或重装与实测相同的 621.72 修改版驱动（显示名 `NVIDIA CMP 30HX (RainCandy Technology)`），重启后重跑本工具
 - **RM 报告插槽 / 芯片组 / 延长线只支持 PCIe Gen1 / Gen2** → 只到 Gen2 时工具会自动回退设成 Gen2 x16（约 6 GB/s，够用）；想要 Gen3 需把 30HX 插到主板直连的 PCIe x16 主插槽（不用延长线 / 转接卡），BIOS 里 PCIe 速率设为 Auto / Gen3；只到 Gen1 时只能换插槽 / 平台
 - **EFI 已运行但 `Display Attached=No` / `Display Active=Disabled`** → 确认显示器线插在 30HX 的 DP 口（机器上还有别的显卡时容易插错）
 
@@ -174,6 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - 其它 30HX VBIOS 按结构自动适配，没有逐一实测。若日志出现 `… needs a dedicated adapter`，说明这份 VBIOS 缺少预期结构，需要提供该卡 `.rom` 加适配。
 - 已验证环境使用的是 CPU-RM 模式（`EnableGpuFirmware=0`、`RmDisableGspLoad=1`）；注册表里不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（会导致蓝屏循环）。
 - 如果主板插槽或延长线本身只有 PCIe 2.0，Gen3 任务会记录 `limited to PCIe Gen2` 并退出，不会反复重试。
+- **需要修改版（魔改）驱动**：实测环境是 RainCandy 621.72 修改版（显示为 `NVIDIA CMP 30HX (RainCandy Technology)`，非 NVIDIA 原签，CPU-RM）；官方原签 621.72 在解锁状态下设备报 Error（Code 43）、`nvidia-smi` 无法通信，本解锁未在官方驱动上跑通。
 - 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其开机任务可能把链路重新锁回 Gen2（注册表 `RMPcieLinkSpeed=0x80000009`），建议先卸载或停用。
 - 高刷闪屏、DVI 口实测、其它 VBIOS 是当前主要未覆盖项。
 

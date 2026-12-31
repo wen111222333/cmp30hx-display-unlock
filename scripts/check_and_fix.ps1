@@ -256,10 +256,10 @@ if (-not $classKey) {
 
 # ============================================================
 Sec '3b. 驱动 / 显示状态 / EFI 日志判读'
-$gpuName = ''
+$gpuName = ''; $gpuStatus = ''; $gpuProblem = ''
 try {
     $g = Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VEN_10DE&DEV_2189' } | Select-Object -First 1
-    if ($g) { $gpuName = [string]$g.FriendlyName }
+    if ($g) { $gpuName = [string]$g.FriendlyName; $gpuStatus = [string]$g.Status; $gpuProblem = [string]$g.ProblemCode }
 } catch { }
 $smiExe = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
 $drv = ''; $att = ''; $act = ''
@@ -272,9 +272,14 @@ if (Test-Path -LiteralPath $smiExe) {
         }
     } catch { }
 }
-Info ("30HX: 名称={0} 驱动={1} Display Attached={2} Display Active={3}" -f $gpuName, $drv, $att, $act)
+Info ("30HX: 名称={0} 设备状态={1} 驱动={2} Display Attached={3} Display Active={4}" -f $gpuName, $gpuStatus, $drv, $att, $act)
+if ($gpuStatus -and ($gpuStatus -ne 'OK')) {
+    Manual ("30HX 驱动未正常加载（设备状态=" + $gpuStatus + "，ProblemCode=" + $gpuProblem + "，常见为 Code 43 / Code 10）：nvidia-smi 无法通信、Gen3Set 的 NvAdminDevice 不可用，所以 PCIe 也设不了。EFI 解锁本身仍可能已成功（看上面的 EFI 日志 HANDOFF_READY）；请先在设备管理器查看 30HX 的错误代码，换回之前能用的驱动，或重装与实测相同的 621.72 修改版（魔改）驱动（显示名 NVIDIA CMP 30HX (RainCandy Technology)）；官方原签驱动在解锁状态下会 Code 43。重启后重跑本工具。")
+} elseif (-not $drv) {
+    Manual "nvidia-smi 读不到 30HX 状态（驱动未就绪 / 设备异常）：Gen3Set 需要驱动正常加载；请检查设备管理器里 30HX 是否有感叹号。"
+}
 if ($gpuName -and ($gpuName -notmatch 'CMP\s*30HX')) {
-    Manual ("检测到改名/非官方驱动：30HX 在系统里显示为「" + $gpuName + "」(驱动 " + $drv + ")。本项目只在官方 621.72（CPU-RM、显示为 CMP 30HX）上完整实测；如果 DP 不亮或 PCIe 只有 Gen1，请换官方驱动后再运行本工具。")
+    Manual ("检测到与实测环境不同的驱动：30HX 在系统里显示为「" + $gpuName + "」(驱动 " + $drv + ")。本解锁需要修改版（魔改）驱动，实测用的是 621.72 修改版（RainCandy，CPU-RM、显示为 CMP 30HX (RainCandy Technology)）；官方原签驱动未跑通（会 Code 43），不要在解锁状态下换官方驱动。不同修改版驱动行为可能不同，如果 DP 不亮或 PCIe 只有 Gen1，建议先用与实测相同的驱动版本对照。")
 }
 if ($efiLogRanThisBoot) {
     if ($script:NewestLogText) {
@@ -763,6 +768,14 @@ Try-W {
         if ($m2.Success) { W ("· nvidia-smi Display Active = " + $m2.Groups[1].Value) }
     }
     if ($script:DangerFound) { W '· 检测到高危注册表键（见第 3 节）：请立即移除，否则可能蓝屏循环。' } else { W '· 未发现 RmDisableSec2/RMDisableAcr/RmAllowPrivSecDisabled/RmDisableFsp/RmDisableGsp 等高风险键。' }
+    try {
+        $gg = Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VEN_10DE&DEV_2189' } | Select-Object -First 1
+        if ($gg) {
+            if ($gg.Status -ne 'OK') { W ("· 30HX 设备状态 = " + $gg.Status + "（驱动未正常加载，常见 Code 43；EFI 解锁仍可能已成功，先修驱动）。") }
+            else { W '· 30HX 设备状态 = OK。' }
+        } else { W '· 未找到在线的 30HX（10de:2189）显示设备。' }
+    } catch { }
+    if ($script:SmiText -and ($script:SmiText -match 'NVIDIA-SMI has failed')) { W '· nvidia-smi 无法与 NVIDIA 驱动通信（驱动未运行/设备异常）。' }
 } catch { W ('自动判读异常: ' + $_.Exception.Message) }
 W ''
 W '（报告结束）'
