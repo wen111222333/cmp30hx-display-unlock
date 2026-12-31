@@ -1,70 +1,77 @@
-# CMP 30HX - Display Unlock + PCIe Gen3 One-Click Install (Windows)
+# 30HX Unlock Tool — CMP 30HX Display Unlock + PCIe Gen3 (Windows)
 
 [中文 README](README.md)
 
-A pure-software display-output unlock for the NVIDIA CMP 30HX (TU116, PCI ID `10de:2189`, 6 GiB): lights up the DP / DVI outputs, switches PCIe to Gen3 x16, optionally unlocks the TPC/SM cores, and ships one-click install / restore tooling. **No SPI flashing, no fuse programming, no driver modification.**
+Pure-software unlock for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): lights up DP / DVI, switches PCIe to Gen3 x16, optionally unlocks TPC/SM cores (22 → 24 SM), and ships one-click install / restore, Check-And-Fix, emergency restore and stress-test tooling. **No SPI flashing, no fuse programming, no driver modification.**
 
-- **One-click installer (Windows)** — `CMP30HX-Setup.exe` (GUI v1.0.8): finds a stock VBIOS or captures it from the card inside Windows (falling back to one reboot with a UEFI dumper), builds a structure-driven software VBIOS override, installs the EFI, registry profile and scheduled tasks, and offers restore. The window has a status card (device, driver + signature, PCIe link, power settings, last self-test, tasks), a collapsed **Advanced options** panel (TPC unlock, ReBAR, Secure Boot self-sign, EFI Gen3 stage, Gen3 stability), and utility buttons: 刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 切 Gen3 / 切 Gen2. Source: [`tools/oneclick/README.md`](tools/oneclick/README.md).
-- **Display unlock** — before Windows starts the EFI (`\EFI\30HX\BOOTX64.EFI`) temporarily opens the display engine / display fuse shadows; Windows restores the gutted display tables through a `vbios` registry override and the driver lights up the 30HX DP port. See [`efi/README.md`](efi/README.md) and [`vbios/README.md`](vbios/README.md).
-- **PCIe Gen3 (two-stage EFI)** — `CMP30HX-Gen3Speed` / `CMP30HX-Gen3Set.exe` requests Gen3 through RM `BUS_SET_PCIE_SPEED(3)`; by default `GEN3.CFG=1` lets `BOOTX64.EFI` run the Gen3 stage (4-gate payload + GPU/root-port `LnkCtl2.TLS=3` + retrain poll + post-Gen3 FLR) and chain to `DISPLAY.EFI` (NOFLR display unlock + TLS re-apply + cleanup) -> Windows. The Gen3 task has 4 delayed retry triggers plus a wake-from-sleep trigger.
-- **Optional ReBAR 8 GiB (experimental, default OFF)** — `REBAR.CFG=1` (`-Rebar` / `--rebar`): lets the EFI relocate BAR1 into an 8 GiB-aligned 64-bit MMIO window (needs BIOS Above 4G Decoding; not verified to activate on the H81 test board).
-- **Video engines (NVDEC / NVENC)** — the EFI fuse stage clears `OPT_NVDEC_DISABLE` / `OPT_NVENC_DISABLE` / `OPT_VIDEO_21274`; `bench_gpu.py` checks the user-mode DLLs and runs FP32 benchmarks / stress tests.
-- **Secure Boot self-sign (optional, advanced)** — `-SignEfi` / `--sign-efi` signs the ESP EFI with a local self-signed code-signing certificate `CN=CMP30HX-EFI-SelfSign` and exports `CMP30HX-SB.cer`; you must append it to BIOS Authorized Signatures (db) yourself.
-- **Gen3 stability** — installer disables Fast Startup and PCIe ASPM by default (originals saved to `power-before-unlock.json`, restored on uninstall); the Gen3 task retries at boot, boot+45 s, logon+15 s, logon+60 s and after wake from sleep; `CMP30HX-BootHealth` appends one health line per boot to `work\boot-health.log`.
-- **Diagnostics / recovery** — `Check-And-Fix.cmd` (auto-fix + read-only report, including WHEA/PCIe event-log readout and `RMPcieLinkSpeed=0x80000009` correction), `scripts\collect_reports.ps1` (one zip with reports + logs + live status), `Emergency-Restore.cmd` / `scripts\emergency_restore.ps1` (no EFI / driver / Python needed; usable from WinRE), `scripts\verify_release.ps1` (check a release zip against `SHA256SUMS.txt`).
-- **Tools** — `scripts\bench_gpu.py` (`--stress N`, `--json`), `scripts\power_mode.ps1` (`-Limit 125|145`, `-Restore`), `scripts\set_pcie_gen.ps1 -Gen 2|3`, `scripts\status_summary.ps1 -Compact`, `scripts\performance_mode.ps1`, `verify_display.ps1`.
+## Original contributions (focus)
 
-## Requirements
+The original work here is a **NOFLR display-unlock handoff for the CMP 30HX (TU116)** — no PCIe FLR before handoff, so the volatile display state created in UEFI is carried straight into the Windows driver. It started from the 40HX (TU106) NOFLR / display-unlock approach, but three 30HX-specific adaptations were needed:
 
-Windows 10/11 64-bit, a **modified (patched) NVIDIA driver** for the 30HX installed (not limited to a single version or source; fully tested: RainCandy 621.72, which shows `NVIDIA CMP 30HX (RainCandy Technology)` and is **recommended**), internet access, and an **iGPU or a second GPU** for install / first reboot. **The official NVIDIA-signed driver was not made to work with this display unlock** (device Error, possibly Code 43).
+- **2 MiB Booter staging window**: reduce the EFI Booter `IMAGE_BYTES` from `0x1bfadc8` to `0x200000` (window `[FB-6MiB, FB-1MiB)`), clear of the TU116 Windows driver ACR landing, so the driver initialises in the same boot without a FLR.
+- **Minimal 5-write volatile display-unlock payload**: `DEBUGCTRL_PLM`, `FLOORSWEEP_PLM`, `RESET_PLM=0xff`, `WPR2_HI=0`, `WPR2_LO=0x1ffffe00`; gates are closed again before handoff; no fuse data is written.
+- **Display tables only, no clock tables**: the VBIOS override patches only BIT pointers, GPIO, DCB/Connector, TMDS, DP `header[11]` + `LEVELS` and `PADCTL`, keeping the stock 30HX PROG / P-State clocks (copying the 40HX clock / DP-script patches may cause occasional 120/144 Hz flicker — single-card A/B observation, limited evidence).
+- **Two-stage EFI Gen3**: `BOOTX64.EFI` runs the Gen3 stage (4-gate payload + GPU/root-port `LnkCtl2.TLS=3` + retrain poll + post-Gen3 FLR) and chains to `DISPLAY.EFI` (NOFLR display unlock, TLS re-applied) -> Windows. The 4-gate payload has the same layout / SHA-256 `56e5addb…` as community tools; splitting into two stages keeps both Gen3 and the NOFLR display unlock.
+- **Supporting tooling**: structure-driven VBIOS patcher, one-click GUI, Check-And-Fix, Emergency-Restore, stress / power / link switching, boot health log, etc. (see below).
+
+Principles, evidence and the per-item comparison with 40HX: [`docs/NOFLR.md`](docs/NOFLR.md) · [`docs/FINDINGS.md`](docs/FINDINGS.md)
+
+## Features
+
+| Feature | In one line |
+|---|---|
+| Display unlock (DP / DVI) | EFI opens display engine / display fuse shadows, Windows restores the display tables via a `vbios` registry override; DP (J1) tested, DVI (J5) tables patched but not tested with a monitor |
+| PCIe Gen3 (two-stage EFI, default ON) | EFI stage opens Gen3 capability + Windows task `CMP30HX-Gen3Speed` trains the link (5 triggers incl. wake-from-sleep; falls back to Gen2) |
+| Gen3 stability | Fast Startup + PCIe ASPM disabled by default (originals saved, restored on uninstall); one health line per boot in `work\boot-health.log` |
+| TPC/SM unlock (opt-in, default OFF) | tick the box or pass `-TpcUnlock` to unlock 22 → 24 SM |
+| ReBAR 8 GiB (opt-in, default OFF, experimental) | needs BIOS Above 4G Decoding + free 8 GiB MMIO window, otherwise EFI skips it; not verified to activate on the test board |
+| Video engines | EFI fuse stage clears NVDEC / NVENC / VIDEO disable shadows (userspace DLL check only, no hardware codec test) |
+| Secure Boot self-sign (opt-in, advanced) | signs the ESP EFI and exports `CMP30HX-SB.cer`; you must append it to BIOS Authorized Signatures (db) yourself |
+| Installer (GUI v1.1.0 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options, About / Check updates, tooltips, remembers choices, auto-opens the log on failure, CLI modes |
+| Check-And-Fix | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
+| Collect reports / emergency restore | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE) |
+| Stress / power / link | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
 
 ## Quick start
 
-1. Download `cmp30hx-display-unlock.zip` from [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest), verify it against `SHA256SUMS.txt` (`Get-FileHash .\cmp30hx-display-unlock.zip -Algorithm SHA256`, or run `Verify-Release.cmd`), and extract it locally.
-2. Run `CMP30HX-Setup.exe` as administrator and click **开始安装** (Start install). Recommended defaults are used unless you open **高级选项 ▾** (TPC unlock OFF, ReBAR OFF, Secure Boot self-sign OFF, EFI Gen3 stage ON, Gen3 stability ON).
-3. Reboot when asked (the installer offers 立即重启 / 稍后重启).
+1. Download `cmp30hx-display-unlock.zip` from [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest), verify it against `SHA256SUMS.txt` (`Verify-Release.cmd` or `Get-FileHash`), and extract it locally.
+2. Run `CMP30HX-Setup.exe` (30HX 解锁工具) as administrator and click **开始安装** (Start install). Recommended defaults are used (TPC off / ReBAR off / self-sign off / EFI Gen3 on / Gen3 stability on); open **高级选项 ▾** to change them.
+3. Click **立即重启** (Reboot now).
 4. Verify after reboot:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
-   # expected: VERIFICATION: PASS
-   python C:\ProgramData\cmp-display\bench_gpu.py --stress 60   # optional stress test
-   ```
-
-`BootOrder` keeps Windows Boot Manager first; the EFI runs through a one-shot `BootNext` re-armed by the SYSTEM task `CMP30HX-DisplayBootNext`. If the newest EFI log lacks `HANDOFF_READY`, arming is skipped (no boot loop).
-
-## Command line
 
 ```powershell
-CMP30HX-Setup.exe --status          # print status summary (CLI, no window)
-CMP30HX-Setup.exe --self-test       # verify_display.ps1 + bench_gpu.py
-CMP30HX-Setup.exe --collect         # pack reports + logs into Desktop\CMP30HX-报告包-*.zip
-CMP30HX-Setup.exe --uninstall [--yes] [--resume]
-CMP30HX-Setup.exe --tpc|--no-tpc --rebar|--no-rebar --sign-efi|--no-sign-efi --efi-gen3|--no-efi-gen3 --power-tweaks|--no-power-tweaks
-.\Verify-Release.cmd [zip]          # compare zip SHA-256 with SHA256SUMS.txt
-.\Check-And-Fix.cmd                 # check -> auto-fix -> report (Desktop)
-.\Emergency-Restore.cmd             # emergency rollback (also works from WinRE)
-powershell -ExecutionPolicy Bypass -File .\scripts\power_mode.ps1 -Limit 145   # power limit 125/145 W
-powershell -ExecutionPolicy Bypass -File .\scripts\power_mode.ps1 -Restore
-python .\scripts\bench_gpu.py --stress 60 --json
+powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
+# expected: VERIFICATION: PASS
 ```
 
-## Check-And-Fix (all-in-one)
+**Requirements**: Windows 10/11 64-bit; a **modified (patched) NVIDIA driver** for the 30HX installed (required; the fully tested RainCandy 621.72 is **recommended**, other modified drivers also work; **the official NVIDIA-signed driver was not made to work — it may fail with Code 43**); an iGPU or second GPU (for install / first reboot); a monitor on the 30HX DP port; internet access (toolchains are downloaded on first run).
 
-Double-click `Check-And-Fix.cmd`: releases leftover ESP drive letters, rewrites `TPC.CFG=0` / `REBAR.CFG=0`, validates `GEN3.CFG` and `DISPLAY.EFI`, fixes GPU registry profile and `vbios` override, corrects `RMPcieLinkSpeed=0x80000009` to 5, re-registers / enables `CMP30HX-*` tasks (adds the delayed retry + wake triggers and the BootHealth task to old installs), disables conflicting third-party tasks, deletes leftover firmware entries / ESP dirs of other unlockers, tries Gen3 now, re-arms `BootNext`, then writes two read-only reports to the Desktop (`CMP30HX-检查与修复-*.txt`, `CMP30HX-诊断报告-*.txt`, including EFI logs, verify + bench, WHEA/PCIe event-log excerpt, boot-health log and automatic read-out). Manual items it lists: Secure Boot on, Legacy boot, firmware ignoring BootNext, missing files, driver not loaded / Code 43, RM Gen1/Gen2-only slot, display not attached, ReBAR skipped, post-Gen3 FLR failure.
+## Important notes
 
-## Known limitations
+- Fully tested only on ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33; other brands / boards / drivers / VBIOS need their own verification (other VBIOS layouts are adapted automatically but were not individually tested).
+- The Retrain bit poll in the EFI Gen3 stage logged `retrain=false` on the test box: **actual link training is still done by the Windows task** (~7-9 s); boards where RM reports Gen1/Gen2 only (X99 report) are not verified yet; ReBAR 8 GiB activation, Secure Boot **on** + self-signed EFI, hardware codec tests and DVI are not tested.
+- Do not mix with other 30HX unlock tools (rommel v1.1, Asus v2.3, `CMP30HXmodtoGEN2`, etc.); claims with limited evidence are marked as "may / possibly".
 
-- Fully tested only on ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33; other brands / VBIOS / boards need their own verification (structure-driven VBIOS patcher adapts other layouts but was not individually tested).
-- The Retrain bit poll in the EFI Gen3 stage logged `retrain=false` on the H81 test box: **actual link training is still done by the Windows task** (~7-9 s after boot). Whether EFI Gen3 helps on boards where RM reports `max=Gen1/cap=Gen1` (X99 report) is not verified yet.
-- ReBAR 8 GiB activation was not verified on the test board; Secure Boot **on** with the self-signed EFI was not tested; NVDEC/NVENC only checked fuse shadows + userspace DLL presence (no hardware encode/decode test).
-- `nvidia-smi`'s `PCIe Generation Current: 1` is misleading on this card/driver; trust `verify_display.ps1` bandwidth or `CMP30HX-Gen3Set.exe --status`.
-- Core clock: sustained load sits at ~1905 MHz (the stock boost ceiling; `Max Clocks 2100` is only the top table entry; PROG/P-State tables are stock).
-- The original contribution of this repository is the **30HX (TU116) NOFLR handoff** (Booter staging window `IMAGE_BYTES=0x200000`, 5-write volatile display payload, display-tables-only VBIOS override); see [`docs/NOFLR.md`](docs/NOFLR.md) and [`docs/FINDINGS.md`](docs/FINDINGS.md). The Gen3 EFI stage and 4-gate payload layout follow the same approach as community tools (payload SHA-256 `56e5addb…`); no third-party closed-source binaries are bundled.
+Full usage, GUI options, command table, Check-And-Fix, limitations and troubleshooting: [`docs/USAGE.en.md`](docs/USAGE.en.md) (detailed Chinese version: [`docs/USAGE.md`](docs/USAGE.md))
 
-## License / credits
+## Documentation
 
-GPL-2.0. UEFI engine and ideas build on [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) (MIT), [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) (GPL-2.0), [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) and others; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`licenses/`](licenses/). If you repost or repackage, please keep the license and attribution, and verify the SHA-256 above.
+| Document | Content |
+|---|---|
+| [`docs/USAGE.en.md`](docs/USAGE.en.md) / [`docs/USAGE.md`](docs/USAGE.md) | **Usage**: requirements, GUI options, commands, Check-And-Fix, emergency restore, limitations, troubleshooting (EN / 中文) |
+| [`docs/NOFLR.md`](docs/NOFLR.md) | Original NOFLR handoff approach and differences from the 40HX scheme |
+| [`docs/FINDINGS.md`](docs/FINDINGS.md) | Experiment log and evidence |
+| [`efi/README.md`](efi/README.md) · [`vbios/README.md`](vbios/README.md) | EFI build / two-stage Gen3; VBIOS patcher |
+| [`scripts/README.md`](scripts/README.md) | Script reference (install, uninstall, Check-And-Fix, stress, power, link) |
+| [`tools/oneclick/README.md`](tools/oneclick/README.md) | GUI installer behaviour, command line, build |
+| [`tools/gen3set/README.md`](tools/gen3set/README.md) · [`tools/vbiosgrab/README.md`](tools/vbiosgrab/README.md) | Gen3 link setter; in-Windows VBIOS capture |
+| [`CHANGELOG.md`](CHANGELOG.md) · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Changelog; third-party components and licenses |
+| [`README.md`](README.md) | 中文 README |
+
+## Credits and license
+
+Upstream ideas / engines: [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) (GPL-2.0), [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) (MIT), [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) and others; third-party components and licenses are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`licenses/`](licenses/). This repository is **GPL-2.0** — if you repost or repackage, keep the license and attribution.
 
 ## Disclaimer
 
-Hardware research / personal use, beta quality. Use at your own risk. No SPI / fuse writes; you can roll back with “恢复原状”, `uninstall_display.ps1`, or `Emergency-Restore.cmd`.
+Hardware research / personal use, beta quality, use at your own risk. Changing boot entries or GPU registry values can prevent booting or cause a black screen — keep the iGPU / a second GPU or a recovery USB; roll back with "恢复原状", `uninstall_display.ps1` or `Emergency-Restore.cmd`. Core unlock may raise power / temperature or make an individual card unstable. No NVIDIA driver files were modified; no SPI or fuses were written.

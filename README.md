@@ -59,6 +59,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 文档 | 内容 |
 |---|---|
 | [`docs/USAGE.md`](docs/USAGE.md) | **使用说明**：环境要求、GUI 选项、常用命令、Check-And-Fix、救急恢复、已知限制、排错 |
+| [`docs/USAGE.en.md`](docs/USAGE.en.md) | Usage (English detailed) |
 | [`docs/NOFLR.md`](docs/NOFLR.md) | NOFLR 交接原创思路、与 40HX 方案的区别 |
 | [`docs/FINDINGS.md`](docs/FINDINGS.md) | 实验记录与证据 |
 | [`efi/README.md`](efi/README.md) · [`vbios/README.md`](vbios/README.md) | EFI 构建 / 两级 Gen3 阶段；VBIOS 补丁生成器 |

@@ -1,6 +1,6 @@
 # 使用说明（30HX 解锁工具）
 
-本文是 [`README.md`](../README.md) 的详细版：环境要求、界面选项、常用命令、Check-And-Fix、救急恢复、已知限制与排错。原创贡献与原理见 [`NOFLR.md`](NOFLR.md)、[`FINDINGS.md`](FINDINGS.md)。
+本文是 [`README.md`](../README.md) 的详细版：环境要求、界面选项、常用命令、Check-And-Fix、救急恢复、已知限制与排错（English: [`USAGE.en.md`](USAGE.en.md)）。原创贡献与原理见 [`NOFLR.md`](NOFLR.md)、[`FINDINGS.md`](FINDINGS.md)。
 
 ## 1. 环境要求
 
