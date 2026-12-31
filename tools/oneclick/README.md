@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.8)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.9)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -53,8 +53,12 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.0.8, simplified/restyled): a dark blue **header banner** (title,
-"一键安装 / 恢复 · v1.0.8", one-line subtitle, **关于** and **检查更新** buttons on the
+Window layout (v1.0.9, simplified/restyled): a thin **progress bar** below the status
+line (marquee while reading status at startup / during restore and utility runs;
+determinate during install: build steps `=== n/6 ...` map to 22/34/46/58/70/82 %,
+VBIOS override 40 %, EFI built 80 %, task registration 92 %, 100 % on success;
+hidden when idle) — a dark blue **header banner** (title,
+"一键安装 / 恢复 · v1.0.9", one-line subtitle, **关于** and **检查更新** buttons on the
 right; tooltips on the checkboxes and buttons; advanced-option choices are
 remembered in `C:\ProgramData\cmp-display\gui-prefs.ini`, CLI flags override
 them for that run; the log opens automatically when an install/restore/utility
@@ -145,8 +149,8 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 ```
 
 Change the version string in `CMP30HXSetup.cs` (`GuiVersion` / `ver.Text`, currently
-`v1.0.8`; `ReleaseTag` = `v1.0.8` for the update check; the form title is
-`CMP 30HX 显示解锁 + PCIe Gen3`) and `CHANGELOG.md` when releasing. v1.0.8 has five checkboxes inside 高级选项:
+`v1.0.9`; `ReleaseTag` = `v1.0.8` for the update check; the form title is
+`CMP 30HX 显示解锁 + PCIe Gen3`) and `CHANGELOG.md` when releasing. v1.0.9 has five checkboxes inside 高级选项:
 开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
 (关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
 `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
@@ -191,4 +195,7 @@ Desktop); layout re-verification via screenshot. v1.0.8 (2027-01-01): rebuilt wi
 auto-open log on failure and the CLI modes `--status` (status summary printed
 to the parent console), `--collect` (report zip created) - both verified from an
 elevated shell; GUI launch / layout not re-screenshotted after these small
-additions.
+additions. v1.0.9 (2027-01-01): rebuilt with csc (47,104 bytes, SHA-256
+`5d151cbdb65ab97f3630e0d733a81b3e48337e7d577dd36fab49d0a8a74ca84c`) adding the
+thin progress bar; launch screenshots at ~1 s (marquee visible while reading
+status) and ~7 s (status loaded, bar hidden) verified.

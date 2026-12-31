@@ -34,6 +34,7 @@ using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 static class Program
@@ -157,6 +158,9 @@ class MainForm : Form
     Button btnAdv;
     bool advShown;
     ToolTip tip;
+    ProgressBar progBar;
+    bool statusQuerying;
+    bool progIsMarquee;
     Button btnAbout;
     Button btnUpdate;
     CheckBox chkRebar;
@@ -178,7 +182,7 @@ class MainForm : Form
     bool autoResumed;
     int exitCode = -1;
     const string ReleaseTag = "v1.0.8";
-    const string GuiVersion = "v1.0.8";
+    const string GuiVersion = "v1.0.9";
     StreamWriter logWriter;
     string opMode = "install";
 
@@ -288,6 +292,15 @@ class MainForm : Form
         statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
         statusLabel.BackColor = Color.Transparent;
         Controls.Add(statusLabel);
+
+        // thin progress bar: marquee while working / reading status, determinate for install steps
+        progBar = new ProgressBar();
+        progBar.Minimum = 0; progBar.Maximum = 100; progBar.Value = 0;
+        progBar.Style = ProgressBarStyle.Continuous;
+        progBar.Size = new Size(880, 6);
+        progBar.Location = new Point(20, 104);
+        progBar.Visible = false;
+        Controls.Add(progBar);
 
         btnAdv = MakeFlatButton("高级选项 ▾", 112, 28, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
         btnAdv.Font = new Font("Microsoft YaHei UI", 8.5f);
@@ -594,15 +607,16 @@ class MainForm : Form
         int H = Math.Max(600, ClientSize.Height);
         if (btnAdv != null) btnAdv.Location = new Point(W - 20 - btnAdv.Width, 76);
         if (statusLabel != null) statusLabel.Width = W - 40 - 124;
-        int y = 112;
+        if (progBar != null) { progBar.Location = new Point(20, 104); progBar.Size = new Size(W - 40, 6); }
+        int y = 116;
         if (advPanel != null)
         {
             advPanel.Visible = advShown;
             if (advShown)
             {
-                advPanel.Location = new Point(20, 112);
+                advPanel.Location = new Point(20, 116);
                 advPanel.Size = new Size(W - 40, 98);
-                y = 220;
+                y = 224;
             }
         }
         infoBox.Location = new Point(20, y);
@@ -632,6 +646,53 @@ class MainForm : Form
         if (logBox.TextLength > 400000) logBox.Text = logBox.Text.Substring(200000);
         logBox.AppendText(line + "\r\n");
         try { if (logWriter != null) { logWriter.WriteLine(line); logWriter.Flush(); } } catch { }
+        if (running && opMode == "install" && progBar != null && progBar.Visible && !progIsMarquee && line != null)
+        {
+            try
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(line, "===\\s*(\\d+)(b?)/6\\b");
+                if (m.Success)
+                {
+                    int n = int.Parse(m.Groups[1].Value);
+                    int v;
+                    if (m.Groups[2].Value == "b") v = 12;
+                    else if (n <= 0) v = 6;
+                    else v = 10 + n * 12; // 1/6 -> 22 ... 6/6 -> 82
+                    SetProgDeterminate(v);
+                }
+                else if (line.Contains("VBIOS override built")) SetProgDeterminate(40);
+                else if (line.Contains("EFI built")) SetProgDeterminate(80);
+                else if (line.Contains("scheduled task registered: CMP30HX-DisplayBootNext")) SetProgDeterminate(92);
+            }
+            catch { }
+        }
+    }
+
+    void SetProgMarquee()
+    {
+        if (progBar == null) return;
+        progIsMarquee = true;
+        progBar.Style = ProgressBarStyle.Marquee;
+        progBar.MarqueeAnimationSpeed = 28;
+        progBar.Visible = true;
+    }
+
+    void SetProgDeterminate(int value)
+    {
+        if (progBar == null) return;
+        progIsMarquee = false;
+        progBar.Style = ProgressBarStyle.Continuous;
+        if (value < 0) value = 0;
+        if (value > 100) value = 100;
+        progBar.Value = value;
+        progBar.Visible = true;
+    }
+
+    void HideProg()
+    {
+        if (progBar == null) return;
+        progBar.Visible = false;
+        progIsMarquee = false;
     }
 
     static string FindRepoBuilder(string dir)
@@ -759,6 +820,7 @@ class MainForm : Form
         try { logWriter = new StreamWriter(logFile, false, new UTF8Encoding(false)); } catch { logWriter = null; }
 
         SavePrefs();
+        SetProgDeterminate(3);
         statusLabel.Text = "正在构建并安装，请稍候（首次可能需要几分钟下载工具链）...";
         statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
         AppendLog("CMP 30HX 一键安装  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
@@ -864,6 +926,7 @@ class MainForm : Form
         try { logWriter = new StreamWriter(logFile, false, new UTF8Encoding(false)); } catch { logWriter = null; }
 
         restoring = true;
+        SetProgMarquee();
         btnInstall.Enabled = false;
         btnRestore.Enabled = false;
         btnRefresh.Enabled = false;
@@ -897,31 +960,50 @@ class MainForm : Form
 
     void RefreshStatus()
     {
-        try
+        if (statusQuerying) return;
+        string sp = FindInstalledOrRepo(@"scripts\status_summary.ps1", "status_summary.ps1");
+        if (sp == null) { infoBox.Text = "状态读取: 找不到 status_summary.ps1（请先安装，或把 CMP30HX-Setup.exe 放在仓库根目录）。"; return; }
+        statusQuerying = true;
+        if (!running) SetProgMarquee();
+        Thread th = new Thread(delegate()
         {
-            string sp = FindInstalledOrRepo(@"scripts\status_summary.ps1", "status_summary.ps1");
-            if (sp == null) { infoBox.Text = "状态读取: 找不到 status_summary.ps1（请先安装，或把 CMP30HX-Setup.exe 放在仓库根目录）。"; return; }
-            ProcessStartInfo psi = new ProcessStartInfo();
-            psi.FileName = "powershell.exe";
-            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "' -Compact\"";
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
-            using (Process p = Process.Start(psi))
+            string text;
+            try
             {
-                string o = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(15000);
-                if (string.IsNullOrEmpty(o) || o.Trim().Length == 0) o = "状态读取: 没有输出（脚本执行失败）。";
-                infoBox.Text = o.Trim();
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "powershell.exe";
+                psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" + sp.Replace("'", "''") + "' -Compact\"";
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                psi.StandardErrorEncoding = Encoding.UTF8;
+                using (Process p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(15000);
+                    if (string.IsNullOrEmpty(o) || o.Trim().Length == 0) o = "状态读取: 没有输出（脚本执行失败）。";
+                    text = o.Trim();
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            infoBox.Text = "状态读取失败: " + ex.Message;
-        }
+            catch (Exception ex)
+            {
+                text = "状态读取失败: " + ex.Message;
+            }
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    infoBox.Text = text;
+                    statusQuerying = false;
+                    if (!running && progIsMarquee) HideProg();
+                }));
+            }
+            catch { statusQuerying = false; }
+        });
+        th.IsBackground = true;
+        th.Start();
     }
 
     void StartBench()
@@ -1004,6 +1086,7 @@ class MainForm : Form
         btnGen2.Enabled = false;
         btnCollect.Enabled = false;
         btnEmergency.Enabled = false;
+        SetProgMarquee();
         statusLabel.Text = statusText;
         statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
         AppendLog("");
@@ -1059,6 +1142,7 @@ class MainForm : Form
         btnEmergency.Enabled = true;
         if (opMode == "bench" || opMode == "checkfix" || opMode == "gen2" || opMode == "gen3" || opMode == "collect" || opMode == "emergency")
         {
+            if (exitCode == 0) SetProgDeterminate(100); else HideProg();
             if (opMode == "emergency" && exitCode == 0)
             {
                 statusLabel.Text = "救急恢复完成！重启后回到未解锁状态（VBIOS 备份保留）。";
@@ -1107,6 +1191,7 @@ class MainForm : Form
         btnInstall.Visible = !((restoring && exitCode == 0) || (!restoring && (exitCode == 0 || exitCode == 42)));
         if (restoring && exitCode == 0)
         {
+            SetProgDeterminate(100);
             statusLabel.Text = "恢复完成！重启后回到未解锁状态（之后可随时再双击本安装器重新解锁）。";
             statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
             AppendLog("");
@@ -1121,6 +1206,7 @@ class MainForm : Form
         }
         else if (restoring)
         {
+            HideProg();
             statusLabel.Text = "恢复失败 (exit " + exitCode + ")，请查看日志。";
             OpenLogSafe();
             statusLabel.ForeColor = Color.Firebrick;
@@ -1132,6 +1218,7 @@ class MainForm : Form
         }
         else if (exitCode == 42)
         {
+            HideProg();
             statusLabel.Text = "已安排重启自动抓取 VBIOS：重启后会自动继续安装（请重新登录 Windows）。";
             statusLabel.ForeColor = Color.FromArgb(160, 90, 0);
             AppendLog("");
@@ -1147,6 +1234,7 @@ class MainForm : Form
         }
         else if (exitCode == 0)
         {
+            SetProgDeterminate(100);
             statusLabel.Text = "安装完成！重启后生效：显示解锁（DP）+ PCIe Gen3 x16。";
             statusLabel.ForeColor = Color.FromArgb(0, 120, 0);
             AppendLog("");
@@ -1161,6 +1249,7 @@ class MainForm : Form
         }
         else
         {
+            HideProg();
             statusLabel.Text = "安装失败 (exit " + exitCode + ")，请查看日志。";
             statusLabel.ForeColor = Color.Firebrick;
             AppendLog("");
