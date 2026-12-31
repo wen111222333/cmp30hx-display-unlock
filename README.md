@@ -76,6 +76,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 - 自动抓取 VBIOS 后的 `--resume` 续装会带上第一次运行时的选择（`--tpc` 或 `--no-tpc`）。
 - 开启后日志出现 `tpc_unlk=1 sms=24`，关闭时为 `tpc_unlk=0 sms=22`。详见 [`efi/README.md`](efi/README.md)。
 
+## NOFLR 交接
+
+本仓库的 EFI 不做交棒前的 PCIe FLR（NOFLR）：FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。NOFLR 的关键是把 Booter staging WPR 窗口从 `0x1bfadc8` 缩到 2 MiB（`IMAGE_BYTES = 0x200000`），避开 TU116 Windows 驱动的 ACR 落点，同一次开机即可完成驱动初始化；显示侧只做 5 次特权写的最小解锁，再靠只补显示表的 `vbios` 覆盖和官方 RM 键点亮 DP。与 40HX（TU106）显示解锁方案的差异见 [`docs/NOFLR.md`](docs/NOFLR.md)。
+
 ## 闪屏
 
 空闲或打开应用时黑一下、马上恢复（看视频、玩游戏时稳定不闪）：GPU 在省电频率与加速频率之间切换，显示链路短暂失锁。把显卡锁在最高性能即可：
@@ -109,6 +113,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | [`vbios/README.md`](vbios/README.md) | VBIOS 补丁生成器与参考 SHA-256 |
 | [`tools/gen3set/README.md`](tools/gen3set/README.md) | PCIe Gen3 切换器原理与用法 |
 | [`tools/vbiosgrab/README.md`](tools/vbiosgrab/README.md) | Windows 内直接读取 VBIOS |
+| [`docs/NOFLR.md`](docs/NOFLR.md) | NOFLR 交接思路，以及与 40HX 显示解锁方案的区别 |
 | [`docs/FINDINGS.md`](docs/FINDINGS.md) | 实验记录 |
 | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | 第三方组件与许可 |
 
