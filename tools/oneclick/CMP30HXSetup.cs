@@ -182,7 +182,7 @@ class MainForm : Form
     bool autoResumed;
     int exitCode = -1;
     const string ReleaseTag = "v1.0.8";
-    const string GuiVersion = "v1.0.9";
+    const string GuiVersion = "v1.1.0";
     StreamWriter logWriter;
     string opMode = "install";
 
@@ -224,7 +224,7 @@ class MainForm : Form
             }
         }
 
-        Text = "CMP 30HX 显示解锁 一键安装 / 恢复";
+        Text = "30HX 解锁工具";
         ClientSize = new Size(920, 680);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(820, 600);
@@ -240,8 +240,8 @@ class MainForm : Form
         Controls.Add(header);
 
         Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3";
-        title.Font = new Font("Microsoft YaHei UI", 14.5f, FontStyle.Bold);
+        title.Text = "30HX 解锁工具";
+        title.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
         title.ForeColor = Color.White;
         title.AutoSize = true;
         title.BackColor = Color.Transparent;
@@ -249,7 +249,7 @@ class MainForm : Form
         header.Controls.Add(title);
 
         Label ver = new Label();
-        ver.Text = "一键安装 / 恢复  ·  " + GuiVersion;
+        ver.Text = "CMP 30HX 显示解锁 + PCIe Gen3  ·  一键安装 / 恢复  ·  " + GuiVersion;
         ver.Font = new Font("Microsoft YaHei UI", 9f);
         ver.ForeColor = Color.FromArgb(198, 220, 242);
         ver.AutoSize = true;
@@ -551,7 +551,7 @@ class MainForm : Form
     void ShowAbout()
     {
         string text =
-            "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 / 恢复\r\n" +
+            "30HX 解锁工具 — CMP 30HX 显示解锁 + PCIe Gen3 一键安装 / 恢复\r\n" +
             "安装器 " + GuiVersion + "  ·  发布 " + ReleaseTag + "\r\n\r\n" +
             "仓库 / Releases：\r\nhttps://github.com/wen111222333/cmp30hx-display-unlock\r\n\r\n" +
             "要点：\r\n" +
@@ -561,7 +561,7 @@ class MainForm : Form
             "• 救急恢复：窗口“救急恢复”按钮，或根目录 Emergency-Restore.cmd（WinRE 可用）。\r\n" +
             "• 文档：README.md / README.en.md / docs/NOFLR.md / CHANGELOG.md\r\n\r\n" +
             "GPL-2.0；第三方组件见 THIRD_PARTY_NOTICES.md。转载或二次打包请注明来源。";
-        MessageBox.Show(this, text, "关于 CMP 30HX Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show(this, text, "关于 30HX 解锁工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     void CheckForUpdates()
