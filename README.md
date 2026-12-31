@@ -77,11 +77,18 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 - 自动抓取 VBIOS 后的 `--resume` 续装会带上第一次运行时的选择（`--tpc` 或 `--no-tpc`）。
 - 开启后日志出现 `tpc_unlk=1 sms=24`，关闭时为 `tpc_unlk=0 sms=22`。详见 [`efi/README.md`](efi/README.md)。
 
-## NOFLR 交接
+## NOFLR 交接：30HX 的原创适配
 
-**起点**：NOFLR 交接（不做交棒前的 PCIe FLR，让易失的显示解锁状态直接带入 Windows）起自 40HX（TU106）的 NOFLR / 显示解锁工作（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`，以及 `nv-uefi-unlocker` 跳过 FLR 的通用思路）。FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。
+**本仓库的原创贡献（重点）**：
 
-**为什么不能直接照搬到 30HX（TU116）**：
+- **2 MiB Booter staging 窗口**：`IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `0x200000`，窗口变为 `[FB-6MiB, FB-1MiB)`，避开 TU116 驱动的 ACR 落点，不做 FLR 也能同一次开机完成初始化；
+- **最小 5 写显示 payload**：`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前关回门控；
+- **只补显示表、不碰时钟表**：BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`，保留 30HX 原厂时钟表；
+- **配套**：CPU-RM legacy 模式 + 官方 RM 显示键 + 只补显示表的 `vbios` 注册表覆盖 + 一次性 `BootNext`（`BootOrder` 保持 Windows 第一）。
+
+**起点与背景**：NOFLR 交接（不做交棒前的 PCIe FLR，让易失的显示解锁状态直接带入 Windows）起自 40HX（TU106）的 NOFLR / 显示解锁工作（`Cyridd/cmpunlocker`、`cat3399/cmp40hx-display-unlock`，以及 `nv-uefi-unlocker` 跳过 FLR 的通用思路）；FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。
+
+**为什么不能直接把 40HX 的 NOFLR 照搬到 30HX（TU116）**：
 
 | 40HX 的 NOFLR 交接 | 直接用在 30HX 上的问题 |
 |---|---|
@@ -89,13 +96,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 | 40HX 原厂时钟表不可用，必须重建 PROG / P-State 时钟表，并重写 DP `before_lt` 脚本与模拟 PHY 参数 | 30HX 原厂时钟表本身可用；照搬这些补丁会让 120 / 144 Hz 偶发闪屏（证据有限，见下表注） |
 
 > 注：上表第 2 条来自同一张 30HX 上的 A/B 观察——旧 build `585ecb87…` 同时改了 DP `before_lt` / PROG / P-State，在 2560×1440@120/144 出现周期性黑闪（无 TDR）；回退成只补显示表 `8e958d28…` 后 60/75/100/144 Hz 稳定。**没有逐项隔离具体表项（不知道是 PROG、P-State 还是 `before_lt` 引起），没有做寄存器 / 链路级实测，仅单卡单显示器，可能未经严格测试**；机理上这些表控制 `DISPCLK`/`HUBCLK` 与 SOR PLL，套用 TU106/40HX 参数在高像素时钟下可能临界失锁。详见 [`vbios/README.md`](vbios/README.md) 的 “Deliberately NOT patched” 与 [`docs/FINDINGS.md`](docs/FINDINGS.md) §5。
-
-**本仓库对 30HX 的适配（原创部分）**：
-
-- **2 MiB Booter staging 窗口**：`IMAGE_BYTES` 从 `0x1bfadc8` 缩到 `0x200000`，窗口变为 `[FB-6MiB, FB-1MiB)`，避开 TU116 驱动的 ACR 落点，不做 FLR 也能同一次开机完成初始化；
-- **最小 5 写显示 payload**：`DEBUGCTRL_PLM`、`FLOORSWEEP_PLM`、`RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前关回门控；
-- **只补显示表、不碰时钟表**：BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`，保留 30HX 原厂时钟表；
-- **配套**：CPU-RM legacy 模式 + 官方 RM 显示键 + 只补显示表的 `vbios` 注册表覆盖 + 一次性 `BootNext`（`BootOrder` 保持 Windows 第一）。
 
 完整原理、证据与和 40HX 方案的逐项差异见 [`docs/NOFLR.md`](docs/NOFLR.md)；实验记录见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
