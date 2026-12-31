@@ -1,159 +1,65 @@
-<div align="center">
+# CMP 30HX - 显示输出解锁与 PCIe Gen3 一键安装（Windows）
 
-# CMP 30HX 显示解锁 + PCIe 3.0
+面向 NVIDIA CMP 30HX（TU116，PCI 设备 ID `10de:2189`，6 GiB）的纯软件显示输出解锁项目：点亮 DP / DVI 输出、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核，并提供从安装到还原的一键工具。不刷写 VBIOS、不写熔丝、不改 `nvlddmkm.sys`。
 
-**把 CMP 30HX 矿卡变成能正常接显示器的显卡**
-不刷 BIOS · 不改硬件 · 一键安装 · 随时还原
+- **一键安装器（Windows）** — `CMP30HX-Setup.exe`：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。带“开核”可选项和“恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
+- **显示解锁** — 开机前由 EFI（`\EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子；Windows 通过注册表 `vbios` 覆盖补回被矿卡 VBIOS 删空的显示表，驱动点亮 30HX 的 DP 口。EFI 构建见 [`efi/README.md`](efi/README.md)，VBIOS 补丁见 [`vbios/README.md`](vbios/README.md)。
+- **PCIe Gen3** — 开机任务 `CMP30HX-Gen3Speed` 调用 `CMP30HX-Gen3Set.exe`，经 RM `BUS_SET_PCIE_SPEED(3)` 把链路从 Gen1/Gen2 切到 Gen3 x16。见 [`tools/gen3set/README.md`](tools/gen3set/README.md)。
+- **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可直接用。
 
-![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white)
-![GPU](https://img.shields.io/badge/GPU-TU116%20%C2%B7%2010de%3A2189-76B900?logo=nvidia&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.0.0-2ea44f)
-![License](https://img.shields.io/badge/License-GPL--2.0-blue)
-![Status](https://img.shields.io/badge/Status-test%20build-orange)
+## 可以解锁什么
 
-**[⬇️ 下载最新版](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest)** · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/wen111222333/cmp30hx-display-unlock/issues)
+- **显示输出（DP / DVI）** — 矿卡原厂 VBIOS 删空了显示表，补回后 30HX 的 DP 口（J1）可直接输出；DVI（J5）表已一并补上，但未接显示器实测。
+- **PCIe Gen3 x16** — 修正了 EFI 交接后链路停在 Gen1/Gen2 的问题，开机自动训练到 8.0 GT/s。
+- **TPC/SM 开核（可选，默认关）** — 把 22 个 SM 解锁到 24 个；需用户勾选或显式传参才会开启。
+- **闪屏修复（只补显示表）** — VBIOS 补丁只改显示表，不改 DP `before_lt` 脚本、PROG 时钟项和 P-State 时钟；改掉时钟表会在 120 / 144 Hz 引发偶发闪屏。
+- 全程不写 SPI 闪存、不写 OTP 熔丝；卸载脚本移除 EFI、启动项、计划任务与注册表设置，重启即回到未解锁状态。
 
-</div>
+## 验证结果
 
-> 📦 专注 CMP 30HX（TU116，`10de:2189`）的显示输出解锁（DP / DVI）+ 一键安装 + VBIOS 自动适配。
+测试机：ASUS CMP 30HX（VBIOS `90.16.58.00.21`，6 GiB）/ MSI H81M-E33（BIOS V6.8）/ i3-4160 / Windows 10 22H2 / NVIDIA 驱动 `621.72`（CPU-RM 模式）。完整记录见 [`docs/evidence/final-verify.txt`](docs/evidence/final-verify.txt) 与 [`docs/evidence/pcie-gen3-verify.txt`](docs/evidence/pcie-gen3-verify.txt)。
 
-> ⚠️ **个人测试版**：只在一张 ASUS CMP 30HX（VBIOS `90.16.58.00.21`）上完整实测，不代表所有品牌 / 主板 / 驱动都能用；其他 VBIOS 只是按结构自动适配，没有逐一实测。有风险，出问题自己承担。不刷 BIOS、不改硬件，装好后可随时“恢复原状”。
-
----
-
-## ✨ 能做什么
-
-| | 效果 |
+| 项目 | 结果 |
 |---|---|
-| 🖥️ **显示输出** | 接显卡 **DP 口** 就能亮，2560×1440 日常 120 Hz 最稳（144 Hz 可试） |
-| ⚡ **PCIe 3.0** | 开机自动切到 **Gen3 x16**，带宽约 12 GB/s |
-| 🧩 **开核（可选）** | 22 → **24 SM**，默认**关**；自己勾选并确认后才会开 |
-| 🛡️ **不伤卡** | 不刷闪存、不写熔丝，点“恢复原状”即可回原样 |
+| 设备状态 | `Status=OK`，无 Code 43 |
+| `nvidia-smi` | `Display Attached: Yes` / `Display Active: Enabled` |
+| 显示输出 | 30HX 的 DP（J1）驱动 `P2710R-PRO`，2560×1440 @ 120 Hz（144 Hz 可试） |
+| VBIOS 覆盖 | 327,168 字节 Option ROM，写入注册表 `vbios` 键；不涉及 SPI |
+| PCIe 链路 | Gen3 x16（8.0 GT/s）；CUDA 锁页内存实测 H2D / D2H 约 12.1–12.7 GB/s |
+| 开核 | 开启时 `tpc_unlk=1 sms=24`，关闭时 `tpc_unlk=0 sms=22` |
+| 刷新率 | 2560×1440 8 bpc 下 60 / 75 / 100 / 144 Hz 稳定；165 / 180 Hz 超出 DP1.2 HBR2 带宽余量，会偶发黑一下 |
+| 自检 | `verify_display.ps1` → `VERIFICATION: PASS` |
 
----
+`nvidia-smi` 里的 `PCIe Generation Current: 1` 在这张卡上是误导显示，跑在 Gen3 也显示 1；以 `verify_display.ps1` 的带宽结果为准。
 
-## 🚀 三步安装
+## 快速开始（Windows）
 
-> 准备：从本页 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载最新的 `cmp30hx-display-unlock.zip`（网盘或别处转载的可能不是最新版，顺手核对一下发布页的 SHA-256）；Windows 10/11 64 位、已装 NVIDIA 驱动、能上网、显示器接 30HX 的 DP 口。
-> 不用装 Git / Python / Rust / GPU-Z，也不用自己准备 VBIOS 文件。
+需要：Windows 10/11 64 位、已安装 NVIDIA 驱动、能联网、显示器接在 30HX 的 DP 口上。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
 
-1. **解压** 压缩包到一个文件夹（不要在压缩包里直接双击）。
-2. 双击 **`CMP30HX-Setup.exe`** → 权限框点“是” →（如勾选了开核会弹“开核提醒”）→ 等绿色 **“安装完成”**（首次约 1~3 分钟）。
-3. 点 **“立即重启”**。重启后显示器就会亮，PCIe 自动 3.0。
-
-没有 VBIOS 文件也没关系：安装器会直接从显卡读取。
-
-### 🖱 界面选项
-
-| 选项 | 说明 |
-|---|---|
-| **开核：同时解锁 TPC/SM**（右上角，默认不勾选） | 默认按原厂 **22 SM** 安装。想要 22 → 24 SM 才勾选；勾选后安装前会弹 **“开核提醒”** 确认，点“否”本次仍按 22 SM 安装。开核可能功耗/温度升高、跑分变低或个别卡不稳定，取消勾选重装即可关掉 |
-| **恢复原状（卸载）**（右下角） | 一键移除 EFI、启动项、计划任务和注册表设置，VBIOS 备份保留，可随时再装 |
-| **打开日志文件** | 出问题时点它，把日志发给作者看 |
-
-### ✅ 确认成功
-
-管理员 PowerShell 运行：
+1. 从 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载 `cmp30hx-display-unlock.zip`，与附件 `SHA256SUMS.txt` 核对后解压到本地文件夹（不要在压缩包里直接双击）。
+2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”）。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
+3. 窗口显示绿色“安装完成”后点“立即重启”。重启后 EFI 在进 Windows 前解锁显示，SYSTEM 任务重新布防下一次的 `BootNext`，`CMP30HX-Gen3Speed` 把 PCIe 切到 Gen3。
+4. 重启后验证：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1
+# 期望：VERIFICATION: PASS
 ```
 
-看到 `VERIFICATION: PASS` 即全部正常。
+`BootOrder` 保持 Windows Boot Manager 第一，EFI 只通过一次性的 `BootNext` 运行；如果最新 EFI 日志里没有 `HANDOFF_READY`，开机任务会跳过布防，不会出现启动循环。
 
-> `nvidia-smi` 里的 `PCIe Generation Current: 1` 是这张卡的误导显示，跑在 Gen3 也显示 1，别拿它判断。
+### 界面选项
 
----
+- **开核：同时解锁 TPC/SM**（右上角，默认不勾选）— 默认按原厂 22 SM 安装。勾选后会在安装前弹出“开核提醒”；点“否”本次仍按 22 SM 安装。开核可能带来功耗/温度升高、跑分变低或个别卡不稳定。
+- **恢复原状（卸载）**（右下角）— 移除 EFI、启动项、计划任务、`TPC.CFG` 与注册表设置，保留 `C:\ProgramData\cmp-display\vbios.rom`，可以随时重装。等效于 `CMP30HX-Setup.exe --uninstall`。
+- **打开日志文件** — `C:\ProgramData\cmp-display\work\setup-gui-*.log`。
 
-## ❓ 常见问题
-
-<details>
-<summary><b>VBIOS 版本不是 90.16.58.00.21（比如 90.16.58.00.2E）能装吗？</b></summary>
-
-新版会按 VBIOS 结构自动适配，同布局可直接用。若日志提示 `… needs a dedicated adapter`，说明结构不同，请把该卡 `.rom`（GPU-Z 点 Save BIOS，或 `VbiosGrab.exe --out xxx.rom`）发给作者加适配。
-</details>
-
-<details>
-<summary><b>一定要先准备原厂 VBIOS 文件吗？</b></summary>
-
-不用。安装器会自动找；找不到会直接从显卡里读（需要时重启一次自动抓取，装好自动继续）。
-</details>
-
-<details>
-<summary><b>空闲 / 打开应用时黑一下马上恢复（看视频、玩游戏不闪）？</b></summary>
-
-GPU 省电频率和加速频率切换时显示链路短暂失锁。把显卡锁在最高性能即可：
-
-- NVIDIA 控制面板 → 管理 3D 设置 → 电源管理模式 = **首选最大性能**；或
-- 管理员运行 `powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1`（开机任务锁频，`-Disable` 可撤销；待机功耗约 26 W → 35 W）。
-</details>
-
-<details>
-<summary><b>高刷新率（120 / 144 / 165 / 180 Hz）会闪吗？</b></summary>
-
-2560×1440 下建议 **120 Hz**（最稳），144 Hz 可试，颜色深度 8 bpc，关 Adaptive-Sync / HDR。165 / 180 Hz 已超出 DP1.2 HBR2 带宽余量，会偶发黑一下，不建议用。
-</details>
-
-<details>
-<summary><b>开核后跑分反而低了？</b></summary>
-
-多出的 2 个 SM 在同一功耗墙下抢电降频。默认就是不开核（原厂 22 SM）；如果勾选过，取消勾选重装一次即可，或用 Afterburner 把 Power Limit 拉到 145 W。
-</details>
-
-<details>
-<summary><b>PCIe 3.0 没成功？</b></summary>
-
-看 `C:\ProgramData\cmp-display\gen3-set.log` 最后几行：`limited to PCIe Gen2` 表示主板插槽/延长线只支持 2.0；`NvAdminDevice not available` 表示驱动还没起来（新版会等 120 秒、登录后再试）。判断是否成功用 `verify_display.ps1`（Gen3 ≈ 12 GB/s，Gen2 ≈ 6.5，Gen1 ≈ 3.2）。
-</details>
-
-<details>
-<summary><b>安装失败 / 卡住 / 会不会刷坏显卡？</b></summary>
-
-点“打开日志文件”看最后几行。常见原因：没联网、杀毒拦截临时驱动（会自动改用重启抓取）、VBIOS 不是 30HX。全程不写闪存、不写熔丝，重启只会回到 Windows，不会变砖。
-</details>
-
----
-
-## 🧭 与其它 30HX 工具的关系
-
-本仓库专注 **30HX 的显示输出解锁**（矿卡原厂 VBIOS 删空了显示表），并把所需环节做成一键包；底层 UEFI 解锁引擎来自社区的开源项目，与其它 30HX 工具是互补关系：
-
-| 项目 | 侧重 | 与本仓库的关系 |
-|---|---|---|
-| **本仓库** | 30HX 显示解锁（DP/DVI）+ 一键安装 + VBIOS 自动适配 + 高刷/闪屏修复 | 本仓库内容 |
-| [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) | 通用 UEFI 解锁引擎（SS / ReBAR / GPC-TPC） | 底层引擎，本仓库 UEFI 层基于它 |
-| [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) | CMP 40HX 解锁（PCIe / 开核 / 显示） | EFI 补丁与显示解锁思路来源 |
-| [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) | CMP 40HX 显示解锁研究 | BootNext 持久化思路来源 |
-| [rommel193911-sudo/cmp30hx-unlocker](https://github.com/rommel193911-sudo/cmp30hx-unlocker) | 30HX 的 PCIe Gen3 / ReBAR / NVDEC / 动态开核（单文件） | 互补：它不做显示输出，显示解锁用本仓库 |
-
-详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-
----
-
-## 🔧 技术细节（不想看可跳过）
-
-<details>
-<summary><b>原理 / 目录 / 命令行 / 致谢</b></summary>
-
-**原理**：UEFI 小工具（`EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子后进 Windows；注册表 `vbios` 覆盖里补回显示表让驱动点亮 DP；开机任务把 PCIe 切到 Gen3。不改显卡闪存。
-
-**目录**
-
-| 路径 | 内容 |
-|---|---|
-| `CMP30HX-Setup.exe` / `OneClick-Install.cmd` | 图形安装器 / 控制台版 |
-| `scripts/` | 安装、卸载、自检、构建脚本 |
-| `vbios/build_30hx_display_vbios.py` | 结构驱动的 VBIOS 补丁生成器 |
-| `efi/` | UEFI 补丁与 `vbiosdump/` |
-| `tools/` | `oneclick`（GUI）、`gen3set`、`vbiosgrab` |
-| `docs/FINDINGS.md` | 实验记录与验证证据 |
-
-**命令行**
+### 命令行
 
 ```powershell
-# 一键构建 + 安装（已有 VBIOS）
+# 一键构建 + 安装（已有自己的 VBIOS 文件）
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom>
-# 自动从显卡抓取 VBIOS
+# 没有 VBIOS 文件：自动从显卡读取
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -AutoDump
 # 开核（可选；不传就是默认的 22 SM）
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -TpcUnlock
@@ -161,10 +67,68 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockV
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 ```
 
-**不要做**：不要手动设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（会导致蓝屏循环）。
+脚本参数与流程见 [`scripts/README.md`](scripts/README.md)。`CMP30HX-Setup.exe` 支持 `--uninstall`、`--yes`、`--tpc`、`--no-tpc`、`--resume`；控制台版是 `OneClick-Install.cmd`。
 
-**已验证**：ASUS CMP 30HX + 驱动 621.72 + 微星 H81，Gen3 x16、2560×1440@120/144 Hz 通过自检；其它板型/驱动/VBIOS 需自行验证。
+## 开核（可选，默认关）
 
-**致谢与许可**：本仓库原创部分（30HX 显示解锁 EFI 补丁、VBIOS 补丁生成器、一键安装/还原工具）采用 GPL-2.0；UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker、physicsdolphin/nv-uefi-unlocker、cat3399/cmp40hx-display-unlock 等，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。转载或二次打包请保留本仓库链接并注明来源。
+- 策略文件为 EFI 分区上的 `\EFI\40HX\TPC.CFG`：`CMP30HX_TPC_UNLOCK_V1=1` 开启，`=0` 关闭（原厂 22 SM）。安装器总是显式写入该文件，默认写 `=0`。
+- 命令行开启用 `-TpcUnlock` / `--tpc`；`-NoTpcUnlock` / `--no-tpc` 仍被接受，与默认行为一致，保留用于兼容旧调用。
+- 自动抓取 VBIOS 后的 `--resume` 续装会带上第一次运行时的选择（`--tpc` 或 `--no-tpc`）。
+- 开启后日志出现 `tpc_unlk=1 sms=24`，关闭时为 `tpc_unlk=0 sms=22`。详见 [`efi/README.md`](efi/README.md)。
 
-</details>
+## 闪屏与刷新率
+
+- **高刷新率偶发闪**：2560×1440 建议 120 Hz（最稳），144 Hz 可试；165 / 180 Hz 约用掉 DP1.2 HBR2 带宽的 92% / 98%，超出余量会偶发黑一下，属于带宽上限。颜色深度用 8 bpc，关闭 Adaptive-Sync / HDR。
+- **空闲或打开应用时黑一下马上恢复**（看视频、玩游戏不闪）：GPU 省电频率与加速频率切换导致显示链路短暂失锁。把 NVIDIA 控制面板 → 管理 3D 设置 → 电源管理模式改为“首选最大性能”，或运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
+# 注册开机任务 CMP30HX-MaxPerf（nvidia-smi -lgc 1500,2100）；-Disable 撤销
+```
+
+## 兼容性与已知限制
+
+- 仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ 驱动 `621.72` + 微星 H81 上完整实测；其它品牌、板型、驱动、VBIOS 需自行验证。
+- 其它 30HX VBIOS 按结构自动适配，没有逐一实测。若日志出现 `… needs a dedicated adapter`，说明这份 VBIOS 缺少预期结构，需要提供该卡 `.rom` 加适配。
+- 已验证环境使用的是 CPU-RM 模式（`EnableGpuFirmware=0`、`RmDisableGspLoad=1`）；注册表里不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（会导致蓝屏循环）。
+- 如果主板插槽或延长线本身只有 PCIe 2.0，Gen3 任务会记录 `limited to PCIe Gen2` 并退出，不会反复重试。
+- 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其开机任务可能把链路重新锁回 Gen2（注册表 `RMPcieLinkSpeed=0x80000009`），建议先卸载或停用。
+- 高刷闪屏、DVI 口实测、其它 VBIOS 是当前主要未覆盖项。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [`CHANGELOG.md`](CHANGELOG.md) | 版本更新记录 |
+| [`scripts/README.md`](scripts/README.md) | 安装、卸载、自检、锁频脚本与参数 |
+| [`tools/oneclick/README.md`](tools/oneclick/README.md) | GUI 安装器行为、命令行参数、构建方法 |
+| [`efi/README.md`](efi/README.md) | EFI 补丁、构建输入、日志与 `TPC.CFG` |
+| [`vbios/README.md`](vbios/README.md) | VBIOS 补丁生成器与参考 SHA-256 |
+| [`tools/gen3set/README.md`](tools/gen3set/README.md) | PCIe Gen3 切换器原理与用法 |
+| [`tools/vbiosgrab/README.md`](tools/vbiosgrab/README.md) | Windows 内直接读取 VBIOS |
+| [`docs/FINDINGS.md`](docs/FINDINGS.md) | 实验记录 |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | 第三方组件与许可 |
+
+## 与其它 30HX 工具的关系
+
+本仓库专注 30HX 的显示输出解锁，并把所需环节打成一键包；底层 UEFI 引擎和若干思路来自社区开源项目，与其它 30HX 工具互补：
+
+| 项目 | 侧重 | 与本仓库的关系 |
+|---|---|---|
+| [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) | 通用 UEFI 解锁引擎（SS / ReBAR / GPC-TPC） | 底层引擎，本仓库 UEFI 层基于它 |
+| [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) | CMP 40HX 解锁（PCIe / 开核 / 显示） | EFI 补丁与显示解锁思路来源 |
+| [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) | CMP 40HX 显示解锁研究 | BootNext 持久化思路来源 |
+| [rommel193911-sudo/cmp30hx-unlocker](https://github.com/rommel193911-sudo/cmp30hx-unlocker) | 30HX 的 PCIe Gen3 / ReBAR / NVDEC / 动态开核（单文件） | 互补；不做显示输出 |
+| [ngthaihoc/CMP30HXmodtoGEN2](https://github.com/ngthaihoc/CMP30HXmodtoGEN2) | 30HX / 40HX 的 PCIe Gen2 x16、游戏与反作弊优化 | 互补；其 Gen2 开机任务与本仓库的 Gen3 互斥 |
+
+## 来源与致谢
+
+本仓库原创部分（30HX 显示解锁 EFI 补丁、结构驱动的 VBIOS 补丁生成器、一键安装 / 还原工具、开核策略与提醒）采用 GPL-2.0。UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker（MIT）、physicsdolphin/nv-uefi-unlocker（GPL-2.0）、cat3399/cmp40hx-display-unlock 等；注册表 `vbios` 覆盖与 RM 键（`RMDisableOptimalPowerForPadlinkPll`、`RMI2cValidatedPortMask` 等）沿用上述项目的做法。第三方组件与许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`licenses/`](licenses/)。转载或二次打包请保留本仓库链接并注明来源。
+
+## 免责声明
+
+- 本项目用于硬件研究与个人使用，属于测试版。
+- 使用风险自负；出问题可重启或运行 `uninstall_display.ps1`（“恢复原状”）回到未解锁状态。
+- 修改引导项或 GPU 注册表存在系统无法启动、黑屏或死机的风险，请保留核显 / 第二张显卡或恢复 U 盘。
+- 开核可能让功耗、温度升高，跑分变低，或让个别显卡不稳定。
+- 未修改 NVIDIA 驱动文件、未刷写 SPI、未烧写熔丝；NVIDIA 的许可、保修与支持条款可能受到影响。
