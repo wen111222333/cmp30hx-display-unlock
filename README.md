@@ -15,7 +15,7 @@
 
 </div>
 
-> 📦 **关于本仓库**：这里专注 CMP 30HX（TU116，`10de:2189`）的显示输出解锁（DP / DVI）+ 一键安装 + VBIOS 自动适配，由作者持续维护，新版本会最先发布在本页 Releases。网盘或别处的转载包可能不是最新版，建议以本页 Releases 为准，并顺手核对一下 SHA-256。
+> 📦 专注 CMP 30HX（TU116，`10de:2189`）的显示输出解锁（DP / DVI）+ 一键安装 + VBIOS 自动适配。
 
 > ⚠️ **个人测试版**：只在一张 ASUS CMP 30HX（VBIOS `90.16.58.00.21`）上完整实测，不代表所有品牌 / 主板 / 驱动都能用；其他 VBIOS 只是按结构自动适配，没有逐一实测。有风险，出问题自己承担。不刷 BIOS、不改硬件，装好后可随时“恢复原状”。
 
@@ -34,7 +34,7 @@
 
 ## 🚀 三步安装
 
-> 准备：Windows 10/11 64 位、已装 NVIDIA 驱动、能上网、显示器接 30HX 的 DP 口。
+> 准备：从本页 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载最新的 `cmp30hx-display-unlock.zip`（网盘或别处转载的可能不是最新版，顺手核对一下发布页的 SHA-256）；Windows 10/11 64 位、已装 NVIDIA 驱动、能上网、显示器接 30HX 的 DP 口。
 > 不用装 Git / Python / Rust / GPU-Z，也不用自己准备 VBIOS 文件。
 
 1. **解压** 压缩包到一个文件夹（不要在压缩包里直接双击）。
@@ -120,7 +120,7 @@ GPU 省电频率和加速频率切换时显示链路短暂失锁。把显卡锁�
 
 | 项目 | 侧重 | 与本仓库的关系 |
 |---|---|---|
-| **本仓库** | 30HX 显示解锁（DP/DVI）+ 一键安装 + VBIOS 自动适配 + 高刷/闪屏修复 | 作者主要维护的方向 |
+| **本仓库** | 30HX 显示解锁（DP/DVI）+ 一键安装 + VBIOS 自动适配 + 高刷/闪屏修复 | 本仓库内容 |
 | [physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) | 通用 UEFI 解锁引擎（SS / ReBAR / GPC-TPC） | 底层引擎，本仓库 UEFI 层基于它 |
 | [Cyridd/cmpunlocker](https://github.com/Cyridd/cmpunlocker) | CMP 40HX 解锁（PCIe / 开核 / 显示） | EFI 补丁与显示解锁思路来源 |
 | [cat3399/cmp40hx-display-unlock](https://github.com/cat3399/cmp40hx-display-unlock) | CMP 40HX 显示解锁研究 | BootNext 持久化思路来源 |
@@ -165,6 +165,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 
 **已验证**：ASUS CMP 30HX + 驱动 621.72 + 微星 H81，Gen3 x16、2560×1440@120/144 Hz 通过自检；其它板型/驱动/VBIOS 需自行验证。
 
-**致谢与许可**：GPL-2.0，参考 Cyridd/cmpunlocker、physicsdolphin/nv-uefi-unlocker、cat3399/cmp40hx-display-unlock 等，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+**致谢与许可**：本仓库原创部分（30HX 显示解锁 EFI 补丁、VBIOS 补丁生成器、一键安装/还原工具）采用 GPL-2.0；UEFI 层与显示解锁思路参考 Cyridd/cmpunlocker、physicsdolphin/nv-uefi-unlocker、cat3399/cmp40hx-display-unlock 等，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。转载或二次打包请保留本仓库链接并注明来源。
 
 </details>
