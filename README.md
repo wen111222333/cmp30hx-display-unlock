@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 
 ## NOFLR 交接
 
-本仓库的 EFI 不做交棒前的 PCIe FLR（NOFLR）：FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。NOFLR 的关键是把 Booter staging WPR 窗口从 `0x1bfadc8` 缩到 2 MiB（`IMAGE_BYTES = 0x200000`），避开 TU116 Windows 驱动的 ACR 落点，同一次开机即可完成驱动初始化；显示侧只做 5 次特权写的最小解锁，再靠只补显示表的 `vbios` 覆盖和官方 RM 键点亮 DP。与 40HX（TU106）显示解锁方案的差异见 [`docs/NOFLR.md`](docs/NOFLR.md)。
+本仓库原创的 NOFLR 交接思路：EFI 不做交棒前的 PCIe FLR：FLR 会把 UEFI 阶段建立的易失显示状态一起重置，进 Windows 后显示器不亮。NOFLR 的关键是把 Booter staging WPR 窗口从 `0x1bfadc8` 缩到 2 MiB（`IMAGE_BYTES = 0x200000`），避开 TU116 Windows 驱动的 ACR 落点，同一次开机即可完成驱动初始化；显示侧只做 5 次特权写的最小解锁，再靠只补显示表的 `vbios` 覆盖和官方 RM 键点亮 DP。与 40HX（TU106）显示解锁方案的差异见 [`docs/NOFLR.md`](docs/NOFLR.md)。
 
 ## 闪屏
 
