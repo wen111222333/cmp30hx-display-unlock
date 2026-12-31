@@ -86,7 +86,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 | 40HX 的 NOFLR 交接 | 直接用在 30HX 上的问题 |
 |---|---|
 | Booter staging WPR 窗口 `IMAGE_BYTES = 0x1bfadc8`（窗口 `[FB-32MiB, FB-1MiB)`） | 压到 TU116 Windows 驱动的 ACR 落点，残留的 staging WPR 挡住 ACR → 同一次开机驱动初始化失败（Code 43） |
-| 40HX 原厂时钟表不可用，必须重建 PROG / P-State 时钟表，并重写 DP `before_lt` 脚本与模拟 PHY 参数 | 30HX 原厂时钟表本身可用；照搬这些补丁会让 120 / 144 Hz 偶发闪屏 |
+| 40HX 原厂时钟表不可用，必须重建 PROG / P-State 时钟表，并重写 DP `before_lt` 脚本与模拟 PHY 参数 | 30HX 原厂时钟表本身可用；照搬这些补丁会让 120 / 144 Hz 偶发闪屏（证据有限，见下表注） |
+
+> 注：上表第 2 条来自同一张 30HX 上的 A/B 观察——旧 build `585ecb87…` 同时改了 DP `before_lt` / PROG / P-State，在 2560×1440@120/144 出现周期性黑闪（无 TDR）；回退成只补显示表 `8e958d28…` 后 60/75/100/144 Hz 稳定。**没有逐项隔离具体表项（不知道是 PROG、P-State 还是 `before_lt` 引起），没有做寄存器 / 链路级实测，仅单卡单显示器，可能未经严格测试**；机理上这些表控制 `DISPCLK`/`HUBCLK` 与 SOR PLL，套用 TU106/40HX 参数在高像素时钟下可能临界失锁。详见 [`vbios/README.md`](vbios/README.md) 的 “Deliberately NOT patched” 与 [`docs/FINDINGS.md`](docs/FINDINGS.md) §5。
 
 **本仓库对 30HX 的适配（原创部分）**：
 
