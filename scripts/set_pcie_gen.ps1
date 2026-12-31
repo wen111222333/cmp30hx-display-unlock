@@ -83,9 +83,12 @@ if (-not $SkipTaskUpdate) {
             $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
             $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
             $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
+            $wakeSub = '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Power-Troubleshooter"] and EventID=1]]</Select></Query></QueryList>'
+            $t5 = New-CimInstance -ClassName MSFT_TaskEventTrigger -Namespace root/Microsoft/Windows/TaskScheduler -Property @{ Enabled = $true; Subscription = $wakeSub } -ClientOnly
+            $t5.PSObject.TypeNames.Insert(0, 'Microsoft.Management.Infrastructure.CimInstance#MSFT_TaskTrigger')
             $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
             $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-            Register-ScheduledTask -TaskName $taskName -Action $a -Trigger @($t1, $t2, $t3, $t4) -Principal $principal -Settings $settings -Force -Description $taskDesc | Out-Null
+            Register-ScheduledTask -TaskName $taskName -Action $a -Trigger @($t1, $t2, $t3, $t4, $t5) -Principal $principal -Settings $settings -Force -Description $taskDesc | Out-Null
             Write-Host ("[+] 开机任务 {0} 不存在，已按新目标注册: {1}" -f $taskName, $taskArgs)
         }
     } catch {

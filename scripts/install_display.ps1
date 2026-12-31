@@ -229,7 +229,7 @@ foreach ($n in 'DevicesConnected', 'RmDisableGsp', 'RmDisableDisplay', 'EdidLock
 Write-Host "[+] registry profile applied under $short"
 
 # 4. Install helper scripts and the SYSTEM startup task.
-foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py', 'performance_mode.ps1', 'bench_gpu.py', 'set_pcie_gen.ps1', 'check_and_fix.ps1', 'status_summary.ps1', 'emergency_restore.ps1', 'collect_reports.ps1') {
+foreach ($f in 'display_autostart.ps1', 'display_bootnext_arm.py', 'uefi_boot_helper.py', 'verify_display.ps1', 'pcie_bw_test.py', 'performance_mode.ps1', 'bench_gpu.py', 'set_pcie_gen.ps1', 'check_and_fix.ps1', 'status_summary.ps1', 'emergency_restore.ps1', 'collect_reports.ps1', 'power_mode.ps1', 'boot_health.ps1') {
     Copy-Item -LiteralPath (Join-Path $here $f) -Destination (Join-Path $InstallDir $f) -Force
 }
 $taskName = 'CMP30HX-DisplayBootNext'
@@ -270,9 +270,14 @@ if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
     $gen3Trigger2 = New-ScheduledTaskTrigger -AtStartup; $gen3Trigger2.Delay = 'PT45S'
     $gen3Logon = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon.Delay = 'PT15S'
     $gen3Logon2 = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon2.Delay = 'PT60S'
+    # Wake-from-sleep/hibernate retry: Power-Troubleshooter event 1 (System log)
+    $gen3WakeSub = '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Power-Troubleshooter"] and EventID=1]]</Select></Query></QueryList>'
+    $gen3Wake = New-CimInstance -ClassName MSFT_TaskEventTrigger -Namespace root/Microsoft/Windows/TaskScheduler -Property @{ Enabled = $true; Subscription = $gen3WakeSub } -ClientOnly
+    # Register-ScheduledTask requires the base MSFT_TaskTrigger PSTypeName on the event trigger too
+    $gen3Wake.PSObject.TypeNames.Insert(0, 'Microsoft.Management.Infrastructure.CimInstance#MSFT_TaskTrigger')
     $gen3Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3Trigger2, $gen3Logon, $gen3Logon2) -Principal $gen3Principal -Settings $gen3Settings -Force `
+    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3Trigger2, $gen3Logon, $gen3Logon2, $gen3Wake) -Principal $gen3Principal -Settings $gen3Settings -Force `
         -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3)' | Out-Null
     Write-Host "[+] scheduled task registered: $gen3Task"
 } else {
@@ -283,6 +288,20 @@ $oldGen3 = Get-ScheduledTask -TaskName 'CMP30HX-PCIe-Speed' -ErrorAction Silentl
 if ($oldGen3 -and $oldGen3.State -ne 'Disabled') {
     Disable-ScheduledTask -TaskName 'CMP30HX-PCIe-Speed' -ErrorAction SilentlyContinue | Out-Null
     Write-Host '[+] old task CMP30HX-PCIe-Speed disabled (replaced by CMP30HX-Gen3Speed)'
+}
+
+# 4b2. Boot health log task: append one line per boot to work\boot-health.log
+#      (EFI log ran / HANDOFF_READY / Display Attached-Active / PCIe link / SM count).
+$bhScript = Join-Path $InstallDir 'boot_health.ps1'
+if (Test-Path -LiteralPath $bhScript) {
+    $bhTask = 'CMP30HX-BootHealth'
+    Unregister-ScheduledTask -TaskName $bhTask -Confirm:$false -ErrorAction SilentlyContinue
+    $bhAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $bhScript)
+    $bhTrigger = New-ScheduledTaskTrigger -AtStartup; $bhTrigger.Delay = 'PT70S'
+    $bhPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $bhSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    Register-ScheduledTask -TaskName $bhTask -Action $bhAction -Trigger $bhTrigger -Principal $bhPrincipal -Settings $bhSettings -Force -Description 'CMP 30HX boot health log (work\boot-health.log)' | Out-Null
+    Write-Host "[+] scheduled task registered: $bhTask"
 }
 
 # 4c. Power tweaks for Gen3 stability (default ON; -NoPowerTweaks opts out).

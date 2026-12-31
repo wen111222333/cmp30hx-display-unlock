@@ -1,8 +1,10 @@
 ﻿# CMP 30HX - 显示输出解锁与 PCIe Gen3 一键安装（Windows）
 
+[English README](README.en.md)
+
 面向 NVIDIA CMP 30HX（TU116，PCI 设备 ID `10de:2189`，6 GiB）的纯软件显示输出解锁项目：点亮 DP / DVI 输出、把 PCIe 切到 Gen3 x16、可选 TPC/SM 开核，并提供从安装到还原的一键工具。不刷写 VBIOS、不写熔丝、不改 `nvlddmkm.sys`。
 
-- **一键安装器（Windows）** — `CMP30HX-Setup.exe`（GUI v1.0.7，简化美化版）：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。深蓝标题栏 + 状态条 + 简洁**状态卡片**（设备、驱动+签名、PCIe 链路、省电/最近自检、计划任务）；“开核 / ReBAR（实验性）/ Secure Boot 自签（高级）/ EFI Gen3 阶段（默认开）/ Gen3 稳定性：关快速启动 + ASPM（默认开）”收在右上角**高级选项**里（默认折叠，不改就是推荐默认）；工具按钮有**刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 切 Gen3 / 切 Gen2**，主按钮为“开始安装 / 恢复原状（卸载）”。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
+- **一键安装器（Windows）** — `CMP30HX-Setup.exe`（GUI v1.0.8，简化美化版）：自动寻找 VBIOS，找不到就在 Windows 内直接从显卡读取（失败时回退为重启一次由 UEFI 小工具抓取，装好自动续装）；按结构生成软件 VBIOS 覆盖，安装 EFI、注册表 profile 和开机任务。深蓝标题栏 + 状态条 + 简洁**状态卡片**（设备、驱动+签名、PCIe 链路、省电/最近自检、计划任务）；“开核 / ReBAR（实验性）/ Secure Boot 自签（高级）/ EFI Gen3 阶段（默认开）/ Gen3 稳定性：关快速启动 + ASPM（默认开）”收在右上角**高级选项**里（默认折叠，不改就是推荐默认）；工具按钮有**刷新状态 / 跑分·自检 / 检查与修复 / 收集报告 / 救急恢复 / 切 Gen3 / 切 Gen2**，主按钮为“开始安装 / 恢复原状（卸载）”。标题栏有“关于 / 检查更新”，按钮有悬停提示，高级选项选择会记住（`C:\ProgramData\cmp-display\gui-prefs.ini`），操作失败时自动打开日志；命令行 `--status` / `--self-test` / `--collect` 可免窗口运行。源码与参数见 [`tools/oneclick/README.md`](tools/oneclick/README.md)。
 - **显示解锁** — 开机前由 EFI（`\EFI\30HX\BOOTX64.EFI`）临时打开显示引擎和显示熔丝影子；Windows 通过注册表 `vbios` 覆盖补回被矿卡 VBIOS 删空的显示表，驱动点亮 30HX 的 DP 口。EFI 构建见 [`efi/README.md`](efi/README.md)，VBIOS 补丁见 [`vbios/README.md`](vbios/README.md)。
 - **PCIe Gen3** — 开机任务 `CMP30HX-Gen3Speed` 调用 `CMP30HX-Gen3Set.exe`，经 RM `BUS_SET_PCIE_SPEED(3)` 把链路从 Gen1/Gen2 切到 Gen3 x16。见 [`tools/gen3set/README.md`](tools/gen3set/README.md)。
 - **VBIOS 自动适配** — `vbios/build_30hx_display_vbios.py` 按结构定位 BIT 显示表指针、GPIO HPD、DCB / Connector 表、TMDS / DP 电平表与 PADCTL，再按本卡 VBIOS 生成覆盖；同布局的不同版本（如 `90.16.58.00.2E`）可能可直接用（未逐一实测）。
@@ -16,10 +18,14 @@
 - **视频引擎（NVDEC / NVENC）** — EFI 解锁时同时清掉 NVDEC / NVENC / VIDEO 的禁用熔丝影子（与 GTX 1660 SUPER 一致，无需单独开关；只确认了用户态 `nvcuvid.dll` / `nvEncodeAPI64.dll` 存在和 EFI 清理路径，未做硬件转码实测）。
 - **ReBAR 8 GiB（可选，默认关，实验性）** — 勾选后写 `\EFI\40HX\REBAR.CFG=1`，EFI 在交接前把 BAR1 重定位到 8 GiB 对齐的 64 位 MMIO 窗口；需要 BIOS 打开 Above 4G Decoding 并留出 8 GiB 对齐的空闲窗口，否则 EFI 会跳过并保留原 BAR。测试机（H81M-E33）未实测生效。
 - **EFI 阶段 Gen3（默认开启）** — 两级 EFI：`\EFI\30HX\BOOTX64.EFI` 作为 Gen3 阶段（4 门负载开 DEBUGCTRL / FLOORSWEEP / XVE_B / XP3G，EFI 侧重写 Gen3 策略/TLS（GPU + 根端口 `LnkCtl2.TLS=3`，并置根端口 Retrain 位等链路重训，本机日志 `retrain=false`），做 post-Gen3 FLR 清掉 FWSEC/Booter/WPR2 残留；只把 XVE_B / XP3G 两个策略门留着不关），然后链到 `\EFI\30HX\DISPLAY.EFI`（同一 EFI 文件，按自身路径强制走显示阶段：显示解锁后、在门还开着时**再写一次 Gen3 策略/TLS**（因为显示阶段的 Booter 会把易失策略重置回 Gen2），最后 5 写清理 + NOFLR 交接进 Windows）。策略文件 `\EFI\40HX\GEN3.CFG`（默认 `CMP40HX_EFI_GEN3_V1=1`；`-NoEfiGen3` / GUI 取消勾选写 `=0`，退回单 EFI，只靠 Windows 任务设 Gen3）。在 RM 只报 Gen1/Gen2 的板子上也能在 UEFI 阶段拿到 Gen3（与第三方 Gen3 EFI 同一思路）。
-- **PCIe Gen2 / Gen3 可切换** — Windows 任务 `CMP30HX-Gen3Speed` 仍保留（校验 / EFI Gen3 未开或没生效时兜底；默认 Gen3，失败回退 Gen2）；`scripts\set_pcie_gen.ps1 -Gen 2` 可切到只用 Gen2（从 Gen3 降级需重启生效）。任务有 **4 个触发器**（开机、开机+45s、登录+15s、登录+60s，同一参数），覆盖慢启动和登录后掉速；安装器默认关闭**快速启动**（`HiberbootEnabled=0`）和 **PCIe ASPM**（AC/DC=0），原值首次保存到 `C:\ProgramData\cmp-display\power-before-unlock.json`，卸载或 `-NoPowerTweaks` 时恢复。
+- **PCIe Gen2 / Gen3 可切换** — Windows 任务 `CMP30HX-Gen3Speed` 仍保留（校验 / EFI Gen3 未开或没生效时兜底；默认 Gen3，失败回退 Gen2）；`scripts\set_pcie_gen.ps1 -Gen 2` 可切到只用 Gen2（从 Gen3 降级需重启生效）。任务有 **5 个触发器**（开机、开机+45s、登录+15s、登录+60s、睡眠/休眠唤醒后 `Power-Troubleshooter` 事件 1，同一参数），覆盖慢启动、登录后掉速和唤醒掉速；安装器默认关闭**快速启动**（`HiberbootEnabled=0`）和 **PCIe ASPM**（AC/DC=0），原值首次保存到 `C:\ProgramData\cmp-display\power-before-unlock.json`，卸载或 `-NoPowerTweaks` 时恢复。
+- **烤机 / 监控** — `scripts\bench_gpu.py --stress 60`（可加 `--json`）：持续 FP32 负载，统计 min/avg/max 频率、功耗、温度、利用率、降频原因并给出 PASS / WARN / FAIL，用来验证 Gen3/稳定性和复现降频。
+- **功耗预设** — `scripts\power_mode.ps1 -Limit 125|145` 切换功率墙（首次改前原值保存到 `power-limit-before.json`，`-Restore` / 卸载 / 救急恢复时还原）；锁频仍用 `performance_mode.ps1`（1500–2100 MHz）。
+- **开机健康记录** — 任务 `CMP30HX-BootHealth`（开机 +70s）每次开机往 `work\boot-health.log` 追加一行：EFI 日志是否本次运行、`HANDOFF_READY`、显示 Attached/Active、驱动版本、PCIe 链路代际、SM 数，一眼看出哪次开机没成。
 - **跑分 / 自检** — `verify_display.ps1`（显示 + Gen3 带宽）与 `scripts/bench_gpu.py`（FP32 跑分、负载频率/功耗、媒体 DLL、BAR1/ReBAR 状态）。
 - **Secure Boot 自签（可选，默认关闭，高级）** — 勾选后安装器生成自签代码签名证书（`CN=CMP30HX-EFI-SelfSign`，保存在本地计算机个人证书存储）并给 ESP 上的显示 EFI 签名，公钥导出到 `C:\ProgramData\cmp-display\CMP30HX-SB.cer`；仍需自己进 BIOS 的 Key Management → Secure Boot → Authorized Signatures (db) → Append 追加该证书，之后才能开启 Secure Boot。**不会自动改 BIOS 的 Secure Boot 开关**。
 - 全程不写 SPI 闪存、不写 OTP 熔丝；卸载脚本移除 EFI、启动项、计划任务与注册表设置，重启即回到未解锁状态。
+- **发布包校验 / CI** — `Verify-Release.cmd`（`scripts\verify_release.ps1`）核对 zip 与 `SHA256SUMS.txt`；`.github/workflows/ci.yml` 在 push / PR 时自动做 Python 语法、PowerShell 语法、GUI C# 编译和 README 本地链接检查。
 
 ## 验证结果
 
@@ -91,6 +97,17 @@ python .\scripts\bench_gpu.py
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 -StockVbios <你的.rom> -SignEfi
 # 恢复原状
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
+# 烤机 / 监控（60 秒，可加 --json）
+python .\scripts\bench_gpu.py --stress 60
+# 功耗墙 145 W（最大）/ 恢复默认
+powershell -ExecutionPolicy Bypass -File .\scripts\power_mode.ps1 -Limit 145
+powershell -ExecutionPolicy Bypass -File .\scripts\power_mode.ps1 -Restore
+# GUI 命令行模式（不开窗）
+.\CMP30HX-Setup.exe --status
+.\CMP30HX-Setup.exe --self-test
+.\CMP30HX-Setup.exe --collect
+# 核对发布包 SHA-256（对照 SHA256SUMS.txt）
+.\Verify-Release.cmd
 ```
 
 脚本参数与流程见 [`scripts/README.md`](scripts/README.md)。`CMP30HX-Setup.exe` 支持 `--uninstall`、`--yes`、`--tpc`、`--no-tpc`、`--rebar`、`--no-rebar`、`--sign-efi`、`--no-sign-efi`、`--efi-gen3`、`--no-efi-gen3`、`--power-tweaks`、`--no-power-tweaks`、`--resume`；控制台版是 `OneClick-Install.cmd`（`-NoEfiGen3` 关闭 EFI Gen3 阶段）；`build_and_install.ps1` / `install_display.ps1` 还支持 `-NoPowerTweaks`（不关闭快速启动 / PCIe ASPM）。
@@ -185,7 +202,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | GPU 显示 profile 的 17 个注册表键 | 补齐 / 纠正 |
 | 残留旧键 / 高危键 | 删除 `DevicesConnected`、`RmDisableGsp`、`RmDisableDisplay`、`EdidLock` 及 `RmDisableSec2` 等 |
 | `vbios` 覆盖缺失或与 `30hx-display-override-final.rom` 不一致 | 按安装文件重写 |
-| `CMP30HX-DisplayBootNext`、`CMP30HX-Gen3Speed` 任务 | 缺失则重注册；被禁用则启用 |
+| `CMP30HX-DisplayBootNext`、`CMP30HX-Gen3Speed`、`CMP30HX-BootHealth` 任务 | 缺失则重注册；被禁用则启用；旧安装的 Gen3 任务补齐延迟重试与睡眠唤醒触发器（`Power-Troubleshooter` 事件 1） |
 | 冲突第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等） | 禁用（不动本仓库的四个任务） |
 | 其它解锁工具残留的固件启动项（如 `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`） | 先把固件启动项列表存到 `work\bcd-firmware-before-*.txt`，再删除这些项（保留 `CMP30HX NOFLR Display`、Windows Boot Manager） |
 | 其它解锁工具残留的 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等） | 备份到 `work\backup\esp-leftover-*\` 后移除（不动本仓库的 `\EFI\30HX`、`\EFI\40HX`） |
@@ -203,6 +220,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 - ESP 上的 `BOOTX64.EFI`、`TPC.CFG`、`\EFI\40HX\LOGS` 列表与最新 EFI 日志前 30 行 + 末尾 30 行 + 标记检查（`HANDOFF_READY`、`FLR=off`、`CMPUNLOCKER-DISPLAY`、`CMP30HX-GEN3` 等；临时挂载 ESP，读完立即卸载）
 - `bcdedit` 固件启动项、`CMP30HX-*` 计划任务状态、`gen3-set.log` / `display-autostart.log` / `verify-last.txt` / 最新安装日志
 - 最新 EFI 日志（显示阶段）前 30 行 + 末尾 30 行 + `[检查]` 标记；上一份日志（Gen3 阶段）的 `CMPUNLOCKER-GEN3STAGE` / `POST_GEN3` / `gpu_tls` / `port_tls` 标记
+- Windows 事件日志：最近 48 小时 WHEA / PCIe 相关警告与错误（最多 10 条；Kernel-PnP 仅保留 10DE/PCI 设备）；`work\boot-health.log` 最近 10 行
 - 自动跑一次 `verify_display.ps1`，并跑一次 `bench_gpu.py`（FP32 跑分、SM 数、负载频率/功耗、媒体 DLL、BAR1/ReBAR，约 2 秒）
 - BAR1 / ReBAR 状态（`REBAR.CFG`、EFI 日志 `CMPUNLOCKER-REBAR` 行、`nvidia-smi -q -d MEMORY`）、媒体引擎 DLL 检查、ESP EFI 签名状态（是否签名 / 签名者主题）
 - **自动判读**：Secure Boot 是否开启；最新 EFI 日志时间与本次开机时间对比（EFI 是否运行过）；GSP 是否 N/A；Display Active；是否有高危键
@@ -250,6 +268,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本更新记录 |
 | [`Check-And-Fix.cmd`](Check-And-Fix.cmd) / [`scripts/check_and_fix.ps1`](scripts/check_and_fix.ps1) | 检查与修复（合一）：自动修复 + 生成只读诊断报告 |
 | [`Emergency-Restore.cmd`](Emergency-Restore.cmd) / [`scripts/emergency_restore.ps1`](scripts/emergency_restore.ps1) | 救急恢复：不依赖 EFI / 驱动 / Python 的应急回滚（WinRE / 安全模式可用） |
+| [`Verify-Release.cmd`](Verify-Release.cmd) / [`scripts/verify_release.ps1`](scripts/verify_release.ps1) | 核对发布 zip 与 `SHA256SUMS.txt` 的 SHA-256 |
+| [`README.en.md`](README.en.md) | English README |
 | [`scripts/README.md`](scripts/README.md) | 安装、卸载、自检、锁频脚本与参数 |
 | [`tools/oneclick/README.md`](tools/oneclick/README.md) | GUI 安装器行为、命令行参数、构建方法 |
 | [`efi/README.md`](efi/README.md) | EFI 补丁、构建输入、日志与 `TPC.CFG` |

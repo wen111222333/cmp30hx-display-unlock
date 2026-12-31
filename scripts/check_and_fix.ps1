@@ -421,11 +421,17 @@ if ($script:NewestLogText -and ($gen3Txt -eq 'CMP40HX_EFI_GEN3_V1=1')) {
 
 # ============================================================
 Sec '4. 计划任务'
-$ourTasks = @('CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-MaxPerf', 'CMP30HX-DumpResume')
+$ourTasks = @('CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-BootHealth', 'CMP30HX-MaxPerf', 'CMP30HX-DumpResume')
 $autoPs1 = Join-Path $InstallDir 'display_autostart.ps1'
 $gen3Exe = Join-Path $InstallDir 'CMP30HX-Gen3Set.exe'
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+$gen3WakeSub = '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Power-Troubleshooter"] and EventID=1]]</Select></Query></QueryList>'
+$gen3Wake = $null
+try {
+    $gen3Wake = New-CimInstance -ClassName MSFT_TaskEventTrigger -Namespace root/Microsoft/Windows/TaskScheduler -Property @{ Enabled = $true; Subscription = $gen3WakeSub } -ClientOnly
+    if ($gen3Wake) { $gen3Wake.PSObject.TypeNames.Insert(0, 'Microsoft.Management.Infrastructure.CimInstance#MSFT_TaskTrigger') }
+} catch { $gen3Wake = $null }
 
 # DisplayBootNext
 try {
@@ -470,8 +476,9 @@ try {
         $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
         $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
         $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
-        Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger @($t1, $t2, $t3, $t4) -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3; falls back to Gen2)' | Out-Null
-        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2 + 延迟重试触发器）'
+        $trg5 = @($t1, $t2, $t3, $t4); if ($gen3Wake) { $trg5 += $gen3Wake }
+        Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger $trg5 -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3; falls back to Gen2)' | Out-Null
+        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2 + 延迟重试触发器 + 唤醒重训）'
     } elseif ($t.State -eq 'Disabled') {
         Enable-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -ErrorAction SilentlyContinue | Out-Null; Fixed '重新启用计划任务 CMP30HX-Gen3Speed'
     } else {
@@ -487,17 +494,35 @@ try {
             $delays = @($t.Triggers | ForEach-Object { try { [string]$_.Delay } catch { '' } })
             $has45 = ($delays -contains 'PT45S')
             $has60 = ($delays -contains 'PT60S') -or ($delays -contains 'PT1M')
-            if ((-not $has45) -or (-not $has60)) {
+            $hasWake = (@($t.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskEventTrigger' }).Count -gt 0)
+            if ((-not $has45) -or (-not $has60) -or (-not $hasWake)) {
                 $t1 = New-ScheduledTaskTrigger -AtStartup
                 $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
                 $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
                 $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
-                Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Trigger @($t1, $t2, $t3, $t4) -ErrorAction Stop | Out-Null
-                Fixed '更新 CMP30HX-Gen3Speed 触发器：增加延迟重试（开机+45s、登录+60s）'
+                $trg6 = @($t1, $t2, $t3, $t4); if ($gen3Wake) { $trg6 += $gen3Wake }
+                Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Trigger $trg6 -ErrorAction Stop | Out-Null
+                Fixed '更新 CMP30HX-Gen3Speed 触发器：延迟重试（开机+45s、登录+60s）+ 睡眠唤醒后重训'
             }
         } catch { }
     }
 } catch { Manual ('CMP30HX-Gen3Speed 检查/修复失败: ' + $_.Exception.Message) }
+
+# BootHealth task
+try {
+    $bht = Get-ScheduledTask -TaskName 'CMP30HX-BootHealth' -ErrorAction SilentlyContinue
+    $bhScript = Join-Path $InstallDir 'boot_health.ps1'
+    if (-not (Test-Path -LiteralPath $bhScript)) { Info '没有 boot_health.ps1，跳过 CMP30HX-BootHealth（重跑安装器可补齐）' }
+    elseif (-not $bht) {
+        $bha = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $bhScript)
+        $bhtr = New-ScheduledTaskTrigger -AtStartup; $bhtr.Delay = 'PT70S'
+        $bhs = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+        Register-ScheduledTask -TaskName 'CMP30HX-BootHealth' -Action $bha -Trigger $bhtr -Principal $principal -Settings $bhs -Force -Description 'CMP 30HX boot health log (work\boot-health.log)' | Out-Null
+        Fixed '重新注册计划任务 CMP30HX-BootHealth（开机健康记录）'
+    } elseif ($bht.State -eq 'Disabled') {
+        Enable-ScheduledTask -TaskName 'CMP30HX-BootHealth' -ErrorAction SilentlyContinue | Out-Null; Fixed '重新启用计划任务 CMP30HX-BootHealth'
+    } else { Info 'CMP30HX-BootHealth: 已注册且启用（正常）' }
+} catch { Manual ('CMP30HX-BootHealth 检查/修复失败: ' + $_.Exception.Message) }
 
 # conflicting third-party tasks
 try {
@@ -892,7 +917,7 @@ W (RunExe $bcd @('/enum', '{bootmgr}'))
 
 # ============================================================
 RSec '6. 计划任务'
-$ourTasks = @('CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-MaxPerf', 'CMP30HX-DumpResume')
+$ourTasks = @('CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-BootHealth', 'CMP30HX-MaxPerf', 'CMP30HX-DumpResume')
 foreach ($tn in $ourTasks) {
     Try-W {
         $t = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
@@ -918,6 +943,23 @@ Try-W {
 
 # ============================================================
 RSec '7. 日志'
+W '--- Windows 事件日志（最近 48 小时 WHEA / PCIe 相关警告与错误，最多 10 条；Kernel-PnP 仅保留 10DE/PCI 设备）'
+Try-W {
+    $evs = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddHours(-48); Level = 1,2,3 } -ErrorAction SilentlyContinue | Where-Object { ($_.ProviderName -match 'WHEA-Logger|^pci$|Microsoft-Windows-PCI') -or (($_.ProviderName -match 'Kernel-PnP') -and ([string]$_.Message -match '10DE|2189|PCI\\VEN')) } | Select-Object -First 10)
+    $script:PcieEvents = $evs.Count
+    if ($evs.Count -eq 0) { W '(none)' }
+    else {
+        foreach ($e in $evs) {
+            $msg = ([string]$e.Message) -replace '\s+', ' '
+            if ($msg.Length -gt 320) { $msg = $msg.Substring(0, 320) + '...' }
+            W ("{0} [{1}] {2} (ID {3}, Level {4}): {5}" -f $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'), $e.ProviderName, $e.LevelDisplayName, $e.Id, $e.Level, $msg)
+        }
+    }
+}
+W '--- C:\ProgramData\cmp-display\work\boot-health.log (最近 10 行)'
+Try-W {
+    if (Test-Path -LiteralPath 'C:\ProgramData\cmp-display\work\boot-health.log') { W (Get-Content -LiteralPath 'C:\ProgramData\cmp-display\work\boot-health.log' -Tail 10 -ErrorAction SilentlyContinue | Out-String) } else { W '(missing; 下次开机后由 CMP30HX-BootHealth 生成)' }
+}
 W '--- C:\ProgramData\cmp-display\gen3-set.log (最后 30 行)'
 if (Test-Path -LiteralPath 'C:\ProgramData\cmp-display\gen3-set.log') { W (Get-Content -LiteralPath 'C:\ProgramData\cmp-display\gen3-set.log' -Tail 30 -ErrorAction SilentlyContinue | Out-String) } else { W '(missing)' }
 W '--- C:\ProgramData\cmp-display\display-autostart.log (最后 15 行)'
@@ -995,6 +1037,12 @@ Try-W {
             if ($null -eq $pls) { W '· RMPcieLinkSpeed = (none)（期望 5；缺失时 RM 可能不启用 Gen3 策略，Check-And-Fix 会自动补齐）。' }
             elseif (([int64]$pls -band 0xFFFFFFFF) -eq 2147483657) { W ('· RMPcieLinkSpeed = 0x{0:x8}（旧 Gen2 方案/越南 Gen2 的锁速值；期望 5，Check-And-Fix 会自动纠正）。' -f ([int64]$pls -band 0xFFFFFFFF)) }
             elseif ([int64]$pls -ne 5) { W ('· RMPcieLinkSpeed = ' + $pls + '（期望 5）。') }
+        }
+    } catch { }
+    try {
+        if ($null -ne $script:PcieEvents) {
+            if ($script:PcieEvents -gt 0) { W ('· 最近 48 小时系统日志有 ' + $script:PcieEvents + ' 条 WHEA / PCIe 相关警告或错误（见第 7 节）：若伴随闪屏/黑屏/掉卡，可能 Gen3 链路信号不稳（可检查插槽/延长线，或用 set_pcie_gen.ps1 -Gen 2 切 Gen2 对照）。') }
+            else { W '· 最近 48 小时没有 WHEA / PCIe 相关警告或错误。' }
         }
     } catch { }
     try {

@@ -34,11 +34,28 @@ Unregister-ScheduledTask -TaskName 'CMP30HX-DisplayBootNext' -Confirm:$false -Er
 Unregister-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'CMP30HX-DumpResume' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'CMP30HX-MaxPerf' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'CMP30HX-BootHealth' -Confirm:$false -ErrorAction SilentlyContinue
 # release the optional nvidia-smi clock lock if the performance-mode task was used
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & "$env:SystemRoot\System32\nvidia-smi.exe" -rgc *> $null
 $ErrorActionPreference = $prevEap
-foreach ($f in 'performance_mode.ps1', 'check_and_fix.ps1', 'status_summary.ps1', 'collect_reports.ps1') { Remove-Item -LiteralPath (Join-Path $InstallDir $f) -Force -ErrorAction SilentlyContinue }
+foreach ($f in 'performance_mode.ps1', 'check_and_fix.ps1', 'status_summary.ps1', 'collect_reports.ps1', 'power_mode.ps1', 'boot_health.ps1') { Remove-Item -LiteralPath (Join-Path $InstallDir $f) -Force -ErrorAction SilentlyContinue }
+
+# restore the power limit if power_mode.ps1 changed it
+$plBackup = Join-Path $InstallDir 'power-limit-before.json'
+if (Test-Path -LiteralPath $plBackup) {
+    $smiExe = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
+    if (Test-Path -LiteralPath $smiExe) {
+        try {
+            $plb = Get-Content -LiteralPath $plBackup -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $plb.OriginalLimitW) {
+                & $smiExe -pl ([int]$plb.OriginalLimitW) *> $null
+                Write-Host ("[+] power limit restored: {0} W" -f [int]$plb.OriginalLimitW)
+            }
+        } catch { }
+    }
+    Remove-Item -LiteralPath $plBackup -Force -ErrorAction SilentlyContinue
+}
 Remove-Item -LiteralPath (Join-Path $InstallDir 'CMP30HX-Gen3Set.exe') -Force -ErrorAction SilentlyContinue
 # The temporary VBIOS capture driver service is deleted by VbiosGrab itself; clean up if a run was interrupted.
 foreach ($svc in 'Cmp30hxVbiosGrab') {

@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.7)
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.0.8)
 
 `CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
@@ -53,8 +53,12 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.0.7, simplified/restyled): a dark blue **header banner** (title,
-"一键安装 / 恢复 · v1.0.7", one-line subtitle); a status line with the
+Window layout (v1.0.8, simplified/restyled): a dark blue **header banner** (title,
+"一键安装 / 恢复 · v1.0.8", one-line subtitle, **关于** and **检查更新** buttons on the
+right; tooltips on the checkboxes and buttons; advanced-option choices are
+remembered in `C:\ProgramData\cmp-display\gui-prefs.ini`, CLI flags override
+them for that run; the log opens automatically when an install/restore/utility
+run fails); a status line with the
 **高级选项 ▾** toggle button on the right; a compact white **status card**
 (4-5 lines via `status_summary.ps1 -Compact`: device, driver + modified/NVIDIA
 signature + Display Attached/Active + clock, PCIe link, Fast Startup/ASPM +
@@ -98,6 +102,9 @@ refreshed.
 ## Command line
 
 ```text
+CMP30HX-Setup.exe --status          print status summary (CLI, no window, needs elevation)
+CMP30HX-Setup.exe --self-test       verify_display.ps1 + bench_gpu.py (CLI)
+CMP30HX-Setup.exe --collect         pack reports + logs into Desktop\CMP30HX-报告包-*.zip (CLI)
 CMP30HX-Setup.exe [<vbios.rom>]     drag a rom / pass the path to skip auto-find
 CMP30HX-Setup.exe --tpc             tick the TPC/SM core unlock (still asks first)
 CMP30HX-Setup.exe --no-tpc          keep the TPC/SM core unlock off (default)
@@ -137,9 +144,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
   /out:..\..\CMP30HX-Setup.exe CMP30HXSetup.cs
 ```
 
-Change the version string in `CMP30HXSetup.cs` (`ver.Text`, currently
-`… v1.0.7`; the form title is `CMP 30HX 显示解锁 + PCIe Gen3`) and
-`CHANGELOG.md` when releasing. v1.0.7 has five checkboxes inside 高级选项:
+Change the version string in `CMP30HXSetup.cs` (`GuiVersion` / `ver.Text`, currently
+`v1.0.8`; `ReleaseTag` = `v1.0.8` for the update check; the form title is
+`CMP 30HX 显示解锁 + PCIe Gen3`) and `CHANGELOG.md` when releasing. v1.0.8 has five checkboxes inside 高级选项:
 开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
 (关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
 `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
@@ -177,4 +184,11 @@ simplified layout (header banner, collapsible 高级选项, compact 4-5 line sta
 card via `-Compact`, flat buttons); launched elevated and screenshotted
 (collapsed), and an asInvoker test build was used to click 高级选项 (panel
 opens, status card/log shift down) and 收集报告 (report zip created on the
-Desktop); layout re-verification via screenshot.
+Desktop); layout re-verification via screenshot. v1.0.8 (2027-01-01): rebuilt with csc
+(45,056 bytes, SHA-256
+`7ad163b6c6f6a7813de3d5bcdf530068c8b3ab4ea6af8dcf77f361e1bd960b47`) adding 关于 /
+检查更新 header buttons, tooltips, remembered preferences (`gui-prefs.ini`),
+auto-open log on failure and the CLI modes `--status` (status summary printed
+to the parent console), `--collect` (report zip created) - both verified from an
+elevated shell; GUI launch / layout not re-screenshotted after these small
+additions.

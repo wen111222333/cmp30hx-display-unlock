@@ -35,7 +35,7 @@ function Say([string]$s) { Write-Host $s }
 $errors = 0
 
 # 1. Scheduled tasks
-foreach ($tn in 'CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-DumpResume', 'CMP30HX-MaxPerf') {
+foreach ($tn in 'CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-BootHealth', 'CMP30HX-DumpResume', 'CMP30HX-MaxPerf') {
     & schtasks.exe /delete /tn $tn /f 2>$null | Out-Null
 }
 Say '[+] 已删除计划任务（存在则删）：CMP30HX-DisplayBootNext / CMP30HX-Gen3Speed / CMP30HX-DumpResume / CMP30HX-MaxPerf'
@@ -168,6 +168,19 @@ if (Test-Path -LiteralPath $pbk) {
     } catch { Say ('[!] 还原省电设置失败: ' + $_.Exception.Message); $errors++ }
 } else {
     Say '[i] 没有 power-before-unlock.json（跳过省电设置还原）'
+}
+
+# 6. Power limit changed by power_mode.ps1
+$plBackup = Join-Path $InstallDir 'power-limit-before.json'
+if ((Test-Path -LiteralPath $plBackup) -and (Test-Path -LiteralPath $smi)) {
+    try {
+        $plb = Get-Content -LiteralPath $plBackup -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -ne $plb.OriginalLimitW) {
+            & $smi -pl ([int]$plb.OriginalLimitW) *> $null
+            Say ("[+] 已恢复功率墙: {0} W" -f [int]$plb.OriginalLimitW)
+        }
+    } catch { Say ('[!] 恢复功率墙失败: ' + $_.Exception.Message); $errors++ }
+    Remove-Item -LiteralPath $plBackup -Force -ErrorAction SilentlyContinue
 }
 
 Say ''

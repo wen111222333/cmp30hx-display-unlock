@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python syntax check
+        shell: pwsh
+        run: |
+          python -m py_compile scripts/bench_gpu.py scripts/pcie_bw_test.py scripts/display_bootnext_arm.py scripts/uefi_boot_helper.py efi/make_payload.py efi/extract_fwsec.py efi/extract_booter_from_btl1.py vbios/build_30hx_display_vbios.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: PowerShell syntax check
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errs)
+            if ($errs -and $errs.Count -gt 0) {
+              Write-Host ("PARSE ERROR: " + $_.Name)
+              $errs | ForEach-Object { Write-Host ("  line " + $_.Extent.StartLineNumber + ": " + $_.Message) }
+              $bad++
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+          Write-Host "PowerShell syntax OK"
+
+      - name: Compile GUI installer (csc)
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /optimize+ /target:winexe /win32manifest:tools\oneclick\app.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:"$env:RUNNER_TEMP\CMP30HX-Setup-ci.exe" tools\oneclick\CMP30HXSetup.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "$env:RUNNER_TEMP\CMP30HX-Setup-ci.exe")) { exit 1 }
+          Write-Host "GUI compile OK"
+
+      - name: Check README links (local files)
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($md in @('README.md', 'README.en.md')) {
+            $dir = Split-Path -Parent (Join-Path (Get-Location) $md)
+            $txt = Get-Content -Raw -Encoding UTF8 $md
+            [regex]::Matches($txt, '\]\(([^)#]+?)\)') | ForEach-Object {
+              $t = $_.Groups[1].Value
+              if ($t -match '^(https?:|mailto:)') { return }
+              $p = Join-Path $dir $t
+              if (-not (Test-Path -LiteralPath $p)) { Write-Host ("MISSING LINK in " + $md + ": " + $t); $bad++ }
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+          Write-Host "README links OK"

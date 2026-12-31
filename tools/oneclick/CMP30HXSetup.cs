@@ -31,14 +31,103 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
 static class Program
 {
+    [DllImport("kernel32.dll")]
+    static extern bool AttachConsole(int dwProcessId);
+
+    static string FindCliFile(string repoRel, string installedName)
+    {
+        string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        foreach (string baseDir in new string[] { dir, Path.Combine(dir, "scripts") })
+        {
+            string p = Path.Combine(baseDir, repoRel.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(p)) return p;
+            p = Path.Combine(baseDir, installedName);
+            if (File.Exists(p)) return p;
+        }
+        string inst = Path.Combine(@"C:\ProgramData\cmp-display", installedName);
+        if (File.Exists(inst)) return inst;
+        return null;
+    }
+
+    static int RunPsCommand(string psCmd)
+    {
+        try
+        {
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = "powershell.exe";
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; " + psCmd.Replace("\"", "\\\"") + "\"";
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            using (Process p = Process.Start(psi))
+            {
+                string o = p.StandardOutput.ReadToEnd();
+                string e = p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                if (!string.IsNullOrEmpty(o)) Console.Out.Write(o);
+                if (!string.IsNullOrEmpty(e)) Console.Error.Write(e);
+                return p.ExitCode;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("CLI failed: " + ex.Message);
+            return 1;
+        }
+    }
+
+    static int RunCli(string mode)
+    {
+        AttachConsole(-1);
+        if (mode == "--status")
+        {
+            string ss = FindCliFile("scripts/status_summary.ps1", "status_summary.ps1");
+            if (ss == null) { Console.Error.WriteLine("status_summary.ps1 not found"); return 1; }
+            return RunPsCommand("& '" + ss.Replace("'", "''") + "'");
+        }
+        if (mode == "--self-test")
+        {
+            string verify = FindCliFile("scripts/verify_display.ps1", "verify_display.ps1");
+            string bench = FindCliFile("scripts/bench_gpu.py", "bench_gpu.py");
+            if (bench == null) { Console.Error.WriteLine("bench_gpu.py not found"); return 1; }
+            string cmd = "";
+            if (verify != null) cmd += "& '" + verify.Replace("'", "''") + "'; ";
+            cmd += "$py = 'python'; $pf = 'C:\\ProgramData\\cmp-display\\python-path.txt'; if (Test-Path -LiteralPath $pf) { $x = ((Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue | Select-Object -First 1) + '').Trim(); if ($x -and (Test-Path -LiteralPath $x)) { $py = $x } }; & $py '" + bench.Replace("'", "''") + "'";
+            return RunPsCommand(cmd);
+        }
+        if (mode == "--collect")
+        {
+            string cr = FindCliFile("scripts/collect_reports.ps1", "collect_reports.ps1");
+            if (cr == null) { Console.Error.WriteLine("collect_reports.ps1 not found"); return 1; }
+            return RunPsCommand("& '" + cr.Replace("'", "''") + "'");
+        }
+        return 1;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
+        if (args != null)
+        {
+            foreach (string a in args)
+            {
+                if (a == "--status" || a == "--self-test" || a == "--collect")
+                {
+                    Environment.ExitCode = RunCli(a);
+                    return;
+                }
+            }
+        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new MainForm(args));
@@ -67,6 +156,9 @@ class MainForm : Form
     Panel advPanel;
     Button btnAdv;
     bool advShown;
+    ToolTip tip;
+    Button btnAbout;
+    Button btnUpdate;
     CheckBox chkRebar;
     CheckBox chkSign;
     CheckBox chkEfiGen3;
@@ -85,6 +177,8 @@ class MainForm : Form
     bool startPowerTweaks = true;
     bool autoResumed;
     int exitCode = -1;
+    const string ReleaseTag = "v1.0.8";
+    const string GuiVersion = "v1.0.8";
     StreamWriter logWriter;
     string opMode = "install";
 
@@ -104,6 +198,7 @@ class MainForm : Form
         //   --no-sign-efi       keep the EFI unsigned (default)
         //   --efi-gen3          EFI-stage Gen3 chain BOOTX64.EFI -> DISPLAY.EFI (default ON)
         //   --no-efi-gen3       disable the EFI Gen3 stage (Gen3 via Windows task only)
+        LoadPrefs();
         if (args != null)
         {
             foreach (string a in args)
@@ -150,7 +245,7 @@ class MainForm : Form
         header.Controls.Add(title);
 
         Label ver = new Label();
-        ver.Text = "一键安装 / 恢复  ·  v1.0.7";
+        ver.Text = "一键安装 / 恢复  ·  " + GuiVersion;
         ver.Font = new Font("Microsoft YaHei UI", 9f);
         ver.ForeColor = Color.FromArgb(198, 220, 242);
         ver.AutoSize = true;
@@ -165,8 +260,22 @@ class MainForm : Form
         sub.AutoSize = true;
         sub.BackColor = Color.Transparent;
         sub.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        sub.Location = new Point(ClientSize.Width - 330, 40);
+        sub.Location = new Point(ClientSize.Width - 410, 40);
         header.Controls.Add(sub);
+
+        btnUpdate = MakeFlatButton("检查更新", 76, 24, Color.FromArgb(31, 78, 121), Color.FromArgb(225, 238, 250), Color.FromArgb(96, 140, 180));
+        btnUpdate.Font = new Font("Microsoft YaHei UI", 8f);
+        btnUpdate.Location = new Point(ClientSize.Width - 20 - 76, 8);
+        btnUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnUpdate.Click += delegate { CheckForUpdates(); };
+        header.Controls.Add(btnUpdate);
+
+        btnAbout = MakeFlatButton("关于", 56, 24, Color.FromArgb(31, 78, 121), Color.FromArgb(225, 238, 250), Color.FromArgb(96, 140, 180));
+        btnAbout.Font = new Font("Microsoft YaHei UI", 8f);
+        btnAbout.Location = new Point(ClientSize.Width - 20 - 76 - 6 - 56, 8);
+        btnAbout.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnAbout.Click += delegate { ShowAbout(); };
+        header.Controls.Add(btnAbout);
 
         // ---- status line + advanced toggle ----
         statusLabel = new Label();
@@ -187,6 +296,7 @@ class MainForm : Form
             advShown = !advShown;
             btnAdv.Text = advShown ? "收起高级选项 ▴" : "高级选项 ▾";
             LayoutContent();
+            SavePrefs();
         };
         Controls.Add(btnAdv);
 
@@ -318,6 +428,24 @@ class MainForm : Form
             }
         };
         Resize += delegate { LayoutContent(); };
+        tip = new ToolTip();
+        tip.SetToolTip(chkTpc, "开核：22 → 24 SM（需确认，可能提高功耗/温度，个别卡不稳定）");
+        tip.SetToolTip(chkRebar, "实验性 8 GiB ReBAR：需要 BIOS Above 4G Decoding 和空闲 8 GiB MMIO 窗口");
+        tip.SetToolTip(chkSign, "自签 Secure Boot EFI：装好后需把 CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)");
+        tip.SetToolTip(chkEfiGen3, "两级 EFI：BOOTX64.EFI（Gen3 阶段）→ DISPLAY.EFI（显示阶段）→ Windows");
+        tip.SetToolTip(chkPower, "安装时关闭快速启动与 PCIe ASPM（原值保存，卸载时恢复）");
+        tip.SetToolTip(btnAdv, "展开/收起高级选项（开核 / ReBAR / 自签 / EFI Gen3 / 省电）");
+        tip.SetToolTip(btnInstall, "开始安装（首次运行可能需要联网下载工具链）");
+        tip.SetToolTip(btnRestore, "恢复原状：移除 EFI、任务、注册表 profile，并还原省电与功率设置");
+        tip.SetToolTip(btnRefresh, "重新读取状态（status_summary.ps1 -Compact）");
+        tip.SetToolTip(btnBench, "运行 verify_display.ps1 + bench_gpu.py（也可以命令行 bench_gpu.py --stress 60 烤机）");
+        tip.SetToolTip(btnCheckFix, "运行 Check-And-Fix：自动修复 + 生成桌面诊断报告");
+        tip.SetToolTip(btnCollect, "把桌面报告与日志打包成桌面 CMP30HX-报告包-*.zip");
+        tip.SetToolTip(btnEmergency, "救急恢复：不依赖 EFI / 驱动 / Python 的应急回滚（WinRE 也可用）");
+        tip.SetToolTip(btnGen3, "把 PCIe 目标设为 Gen3（失败自动回退 Gen2）");
+        tip.SetToolTip(btnGen2, "把 PCIe 目标设为 Gen2（从 Gen3 降级需重启生效）");
+        tip.SetToolTip(btnAbout, "关于 / 版本 / 帮助");
+        tip.SetToolTip(btnUpdate, "检查 GitHub 最新 Release");
         FormClosing += delegate(object s, FormClosingEventArgs e)
         {
             if (running)
@@ -325,6 +453,7 @@ class MainForm : Form
                 e.Cancel = true;
                 statusLabel.Text = "正在操作，请等待完成（不要关闭窗口）...";
             }
+            else { SavePrefs(); }
         };
     }
 
@@ -349,6 +478,113 @@ class MainForm : Form
         Button b = MakeFlatButton(text, w, 32, Color.White, Color.FromArgb(55, 65, 81), Color.FromArgb(203, 213, 225));
         b.Font = new Font("Microsoft YaHei UI", 8.5f);
         return b;
+    }
+
+    static string PrefsPath()
+    {
+        return @"C:\ProgramData\cmp-display\gui-prefs.ini";
+    }
+
+    void LoadPrefs()
+    {
+        try
+        {
+            string p = PrefsPath();
+            if (!File.Exists(p)) return;
+            foreach (string raw in File.ReadAllLines(p))
+            {
+                string ln = raw.Trim();
+                if (ln.Length == 0 || ln.StartsWith("#")) continue;
+                string[] kv = ln.Split(new char[] { '=' }, 2);
+                if (kv.Length != 2) continue;
+                string k = kv[0].Trim().ToLowerInvariant();
+                string v = kv[1].Trim();
+                bool b = (v == "1" || v.ToLowerInvariant() == "true");
+                if (k == "adv") advShown = b;
+                else if (k == "tpc") startTpc = b;
+                else if (k == "rebar") startRebar = b;
+                else if (k == "sign") startSign = b;
+                else if (k == "efigen3") startEfiGen3 = b;
+                else if (k == "power") startPowerTweaks = b;
+            }
+        }
+        catch { }
+    }
+
+    void SavePrefs()
+    {
+        try
+        {
+            string dir = @"C:\ProgramData\cmp-display";
+            Directory.CreateDirectory(dir);
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("# CMP30HX-Setup GUI preferences (auto-saved; CLI flags override for that run)");
+            sb.AppendLine("adv=" + (advShown ? "1" : "0"));
+            sb.AppendLine("tpc=" + (chkTpc.Checked ? "1" : "0"));
+            sb.AppendLine("rebar=" + (chkRebar.Checked ? "1" : "0"));
+            sb.AppendLine("sign=" + (chkSign.Checked ? "1" : "0"));
+            sb.AppendLine("efigen3=" + (chkEfiGen3.Checked ? "1" : "0"));
+            sb.AppendLine("power=" + (chkPower.Checked ? "1" : "0"));
+            File.WriteAllText(PrefsPath(), sb.ToString(), new UTF8Encoding(false));
+        }
+        catch { }
+    }
+
+    void OpenLogSafe()
+    {
+        try { if (!string.IsNullOrEmpty(logFile) && File.Exists(logFile)) Process.Start("notepad.exe", logFile); } catch { }
+    }
+
+    void ShowAbout()
+    {
+        string text =
+            "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 / 恢复\r\n" +
+            "安装器 " + GuiVersion + "  ·  发布 " + ReleaseTag + "\r\n\r\n" +
+            "仓库 / Releases：\r\nhttps://github.com/wen111222333/cmp30hx-display-unlock\r\n\r\n" +
+            "要点：\r\n" +
+            "• 不刷写 VBIOS / 熔丝、不改驱动文件；显示解锁需要修改版（魔改）驱动（建议 RainCandy 621.72，其它修改版也可以），官方原签驱动未跑通。\r\n" +
+            "• 开核 / ReBAR / 自签 EFI / EFI Gen3 阶段 / Gen3 稳定性收在“高级选项”里，默认使用推荐配置。\r\n" +
+            "• 命令行：CMP30HX-Setup.exe --status | --self-test | --collect | --uninstall [--yes] | --resume\r\n" +
+            "• 救急恢复：窗口“救急恢复”按钮，或根目录 Emergency-Restore.cmd（WinRE 可用）。\r\n" +
+            "• 文档：README.md / README.en.md / docs/NOFLR.md / CHANGELOG.md\r\n\r\n" +
+            "GPL-2.0；第三方组件见 THIRD_PARTY_NOTICES.md。转载或二次打包请注明来源。";
+        MessageBox.Show(this, text, "关于 CMP 30HX Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    void CheckForUpdates()
+    {
+        try
+        {
+            Cursor = Cursors.WaitCursor;
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/wen111222333/cmp30hx-display-unlock/releases/latest");
+            req.UserAgent = "CMP30HX-Setup/" + GuiVersion;
+            req.Timeout = 8000;
+            req.ReadWriteTimeout = 8000;
+            string body;
+            using (WebResponse resp = req.GetResponse())
+            using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                body = sr.ReadToEnd();
+            }
+            System.Text.RegularExpressions.Match mt = System.Text.RegularExpressions.Regex.Match(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+            System.Text.RegularExpressions.Match mu = System.Text.RegularExpressions.Regex.Match(body, "\"html_url\"\\s*:\\s*\"([^\"]+)\"");
+            string latest = mt.Success ? mt.Groups[1].Value : "(unknown)";
+            string url = mu.Success ? mu.Groups[1].Value : "https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest";
+            Cursor = Cursors.Default;
+            if (latest == ReleaseTag)
+                MessageBox.Show(this, "已是最新发布：" + latest + "（安装器 " + GuiVersion + "）。", "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else
+            {
+                DialogResult r = MessageBox.Show(this, "发现新版本：" + latest + "（当前 " + ReleaseTag + "）。\r\n\r\n打开 Release 页面？\r\n" + url, "检查更新", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (r == DialogResult.Yes) { try { Process.Start(url); } catch { } }
+            }
+        }
+        catch (Exception ex)
+        {
+            Cursor = Cursors.Default;
+            MessageBox.Show(this, "检查更新失败（网络不可用或 GitHub 无法访问）：\r\n" + ex.Message, "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     void LayoutContent()
@@ -522,6 +758,7 @@ class MainForm : Form
         logFile = Path.Combine(work, "setup-gui-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
         try { logWriter = new StreamWriter(logFile, false, new UTF8Encoding(false)); } catch { logWriter = null; }
 
+        SavePrefs();
         statusLabel.Text = "正在构建并安装，请稍候（首次可能需要几分钟下载工具链）...";
         statusLabel.ForeColor = Color.FromArgb(0, 70, 160);
         AppendLog("CMP 30HX 一键安装  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
@@ -854,6 +1091,7 @@ class MainForm : Form
             {
                 statusLabel.Text = "操作未完全成功 (exit " + exitCode + ")，请查看日志。";
                 statusLabel.ForeColor = Color.Firebrick;
+                OpenLogSafe();
             }
             AppendLog("");
             AppendLog("========== " + opMode.ToUpperInvariant() + " DONE (exit " + exitCode + ") ==========");
@@ -884,6 +1122,7 @@ class MainForm : Form
         else if (restoring)
         {
             statusLabel.Text = "恢复失败 (exit " + exitCode + ")，请查看日志。";
+            OpenLogSafe();
             statusLabel.ForeColor = Color.Firebrick;
             AppendLog("");
             AppendLog("========== RESTORE FAILED (exit " + exitCode + ") ==========");
@@ -926,6 +1165,7 @@ class MainForm : Form
             statusLabel.ForeColor = Color.Firebrick;
             AppendLog("");
             AppendLog("========== INSTALL FAILED (exit " + exitCode + ") ==========");
+            OpenLogSafe();
             AppendLog("常见原因：没有联网（Git/Python3/Rust 工具链会自动下载，需要网络）、VBIOS 不是 CMP 30HX，或该 VBIOS 布局暂不支持（看上面日志里的锚点提示，例如 TMDS/DP table not found）。");
             btnOpenLog.Visible = true;
             btnLater.Text = "关闭";
