@@ -1,12 +1,16 @@
-# CMP30HX-Setup.exe (double-click GUI installer, v1.0.0)
+# CMP30HX-Setup.exe (double-click GUI installer, v1.0.1)
 
-`CMP30HX-Setup.exe` (repository root) is the "open and go" installer for the
+`CMP30HX-Setup.exe` (repository root) is the one-click installer for the
 CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
 with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 
 ## What it does when you double-click it
 
-1. UAC prompt (`requireAdministrator` manifest).
+1. UAC prompt (`requireAdministrator` manifest). Opening the window does **not**
+   start installing by itself: click **开始安装** (bottom left) to begin, or
+   **恢复原状（卸载）** (bottom right) if you only want to uninstall (no need to
+   run an install first). Only `--uninstall`, `--resume`, a passed / dropped
+   `.rom`, or `--tpc` / `--yes` scripted flows start automatically.
 2. Looks for a stock VBIOS dump (`*30hx*.rom` / `*30hx*.bin` / `*90.16.58*.rom`
    next to the exe, parent folder, Desktop, Documents, Downloads; also
    `C:\ProgramData\cmp-display\vbios.rom`; override/variant/backup names are
@@ -21,7 +25,7 @@ with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
 4. Runs `scripts\build_and_install.ps1` with the output streamed into the window
    (and to `C:\ProgramData\cmp-display\work\setup-gui-<timestamp>.log`).
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
-   the exit code, common causes and a button to open the log.
+   the exit code, common causes, **开始安装** again and a button to open the log.
 
 Other controls: **恢复原状（卸载）** (bottom right) runs
 `scripts\uninstall_display.ps1` and offers a reboot; **打开日志文件** opens the

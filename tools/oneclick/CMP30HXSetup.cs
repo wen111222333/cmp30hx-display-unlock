@@ -49,6 +49,7 @@ class MainForm : Form
 {
     TextBox logBox;
     Label statusLabel;
+    Button btnInstall;
     Button btnReboot;
     Button btnLater;
     Button btnOpenLog;
@@ -99,7 +100,7 @@ class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         Label title = new Label();
-        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.0";
+        title.Text = "CMP 30HX 显示解锁 + PCIe Gen3 一键安装 v1.0.1";
         title.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
         title.AutoSize = true;
         title.Location = new Point(18, 14);
@@ -145,6 +146,14 @@ class MainForm : Form
         logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(logBox);
 
+        btnInstall = new Button();
+        btnInstall.Text = "开始安装";
+        btnInstall.Size = new Size(130, 38);
+        btnInstall.Location = new Point(20, 504);
+        btnInstall.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        btnInstall.Click += delegate { StartFlow(); };
+        Controls.Add(btnInstall);
+
         btnReboot = new Button();
         btnReboot.Text = "立即重启";
         btnReboot.Size = new Size(130, 38);
@@ -183,10 +192,19 @@ class MainForm : Form
         btnRestore.Click += delegate { StartRestore(); };
         Controls.Add(btnRestore);
 
+        // Do not start installing just because the window opened: users who only
+        // want to restore an existing install must be able to click 恢复原状 first
+        // (issue #4). Auto-start only for the scripted flows: --uninstall,
+        // --resume (after the VBIOS dump reboot) or a dropped/passed .rom file.
         Shown += delegate
         {
             if (autoRestore) StartRestore();
-            else StartFlow();
+            else if (autoResumed || vbios != null) StartFlow();
+            else
+            {
+                statusLabel.Text = "准备就绪：确认选项后点左下角“开始安装”，或点右下角“恢复原状（卸载）”。";
+                statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
+            }
         };
         FormClosing += delegate(object s, FormClosingEventArgs e)
         {
@@ -337,6 +355,7 @@ class MainForm : Form
                        builder.Replace("'", "''") + "'" + extraArgs;
 
         restoring = false;
+        btnInstall.Enabled = false;
         btnRestore.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
@@ -391,6 +410,7 @@ class MainForm : Form
         try { logWriter = new StreamWriter(logFile, false, new UTF8Encoding(false)); } catch { logWriter = null; }
 
         restoring = true;
+        btnInstall.Enabled = false;
         btnRestore.Enabled = false;
         btnReboot.Visible = false;
         btnLater.Visible = false;
@@ -439,7 +459,11 @@ class MainForm : Form
     {
         running = false;
         try { exitCode = proc.ExitCode; } catch { exitCode = -1; }
+        btnInstall.Enabled = true;
         btnRestore.Enabled = true;
+        // 开始安装 takes the same bottom-left slot as 立即重启: hide it whenever
+        // 立即重启 is shown, show it again on failure / after restore.
+        btnInstall.Visible = !((restoring && exitCode == 0) || (!restoring && (exitCode == 0 || exitCode == 42)));
         if (restoring && exitCode == 0)
         {
             statusLabel.Text = "恢复完成！重启后回到未解锁状态（之后可随时再双击本安装器重新解锁）。";

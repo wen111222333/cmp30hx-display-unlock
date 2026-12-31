@@ -37,7 +37,7 @@
 需要：Windows 10/11 64 位、已安装 NVIDIA 驱动、能联网、**核显或另一张独立显卡**（安装和首次重启期间用它显示，出问题也能靠它恢复）。30HX 的 DP 口接好显示器：解锁前它不出图，可先用核显 / 副卡进系统，重启解锁后再把显示器换到 30HX 的 DP 口（或两块屏同时用）。不需要预装 Git / Python / Rust / GPU-Z，也不需要提前准备 VBIOS 文件。
 
 1. 从 [Releases](https://github.com/wen111222333/cmp30hx-display-unlock/releases/latest) 下载 `cmp30hx-display-unlock.zip`，与附件 `SHA256SUMS.txt` 核对后解压到本地文件夹（不要在压缩包里直接双击）。
-2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”）。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
+2. 以管理员身份运行 `CMP30HX-Setup.exe`（UAC 点“是”），点左下角 **“开始安装”**。默认不开核（原厂 22 SM）；勾选“开核：同时解锁 TPC/SM”会先弹出确认框。
 3. 窗口显示绿色“安装完成”后点“立即重启”。重启后 EFI 在进 Windows 前解锁显示，SYSTEM 任务重新布防下一次的 `BootNext`，`CMP30HX-Gen3Speed` 把 PCIe 切到 Gen3。
 4. 重启后验证：
 
@@ -50,6 +50,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ### 界面选项
 
+- **开始安装**（左下角）— 打开安装器后不会自动开始安装；确认右上角“开核”选项后点它开始。只想要卸载的话，打开后直接点右下角“恢复原状（卸载）”即可，不用先安装一遍（`--uninstall` / `--resume` / 拖入 `.rom` 启动时才会自动开始）。
 - **开核：同时解锁 TPC/SM**（右上角，默认不勾选）— 默认按原厂 22 SM 安装。勾选后会在安装前弹出“开核提醒”；点“否”本次仍按 22 SM 安装。开核可能带来功耗/温度升高、跑分变低或个别卡不稳定。
 - **恢复原状（卸载）**（右下角）— 移除 EFI、启动项、计划任务、`TPC.CFG` 与注册表设置，保留 `C:\ProgramData\cmp-display\vbios.rom`，可以随时重装。等效于 `CMP30HX-Setup.exe --uninstall`。
 - **打开日志文件** — `C:\ProgramData\cmp-display\work\setup-gui-*.log`。

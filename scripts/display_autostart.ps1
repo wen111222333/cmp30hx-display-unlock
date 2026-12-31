@@ -19,6 +19,18 @@ $here = $PSScriptRoot
 $log = Join-Path $here 'display-autostart.log'
 function Log($m) { try { Add-Content -LiteralPath $log -Value ("[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
 
+$script:EspMountedLetters = @()
+function Release-EspLetters {
+    # Release every drive letter this run added to the ESP (including letters
+    # probed while looking for the LOGS dir when it does not exist yet).
+    foreach ($ml in @($script:EspMountedLetters)) {
+        try {
+            $p = Get-Partition -DriveLetter $ml -ErrorAction SilentlyContinue
+            if ($p) { Remove-PartitionAccessPath -InputObject $p -AccessPath "${ml}:\" -ErrorAction SilentlyContinue }
+        } catch {}
+    }
+    $script:EspMountedLetters = @()
+}
 function Find-EspLogDir {
     foreach ($d in @('Q:', 'R:', 'S:', 'T:')) {
         if (Test-Path -LiteralPath "$d\EFI\40HX\LOGS") { return "$d\EFI\40HX\LOGS" }
@@ -31,12 +43,13 @@ function Find-EspLogDir {
         $existing = Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue
         if ($existing -and ($existing.DiskNumber -ne $esp.DiskNumber -or $existing.PartitionNumber -ne $esp.PartitionNumber)) { continue }
         $had = [bool](Test-Path -LiteralPath "${letter}:\")
-        try { $esp | Add-PartitionAccessPath -AccessPath "${letter}:\" -ErrorAction SilentlyContinue | Out-Null } catch {}
-        Start-Sleep -Milliseconds 300
-        if (Test-Path -LiteralPath "${letter}:\EFI\40HX\LOGS") {
-            if (-not $had) { $script:EspMountedLetter = $letter }
-            return "${letter}:\EFI\40HX\LOGS"
+        if (-not $had) {
+            try { $esp | Add-PartitionAccessPath -AccessPath "${letter}:\" -ErrorAction SilentlyContinue | Out-Null } catch {}
+            Start-Sleep -Milliseconds 300
+            if (Test-Path -LiteralPath "${letter}:\") { $script:EspMountedLetters += $letter }
         }
+        if (Test-Path -LiteralPath "${letter}:\EFI\40HX\LOGS") { return "${letter}:\EFI\40HX\LOGS" }
+        if (-not $had) { Release-EspLetters; break }
     }
     return $null
 }
@@ -67,15 +80,8 @@ try {
 } catch {
     Log ("WARN: EFI-log guard error: {0}" -f $_.Exception.Message)
 }
-# Release the drive letter again if this run mounted the ESP only to read its logs.
-if ($script:EspMountedLetter) {
-    $ml = $script:EspMountedLetter
-    try {
-        $p = Get-Partition -DriveLetter $ml -ErrorAction SilentlyContinue
-        if ($p) { Remove-PartitionAccessPath -InputObject $p -AccessPath "${ml}:\" -ErrorAction SilentlyContinue }
-    } catch {}
-    $script:EspMountedLetter = $null
-}
+# Release any drive letter this run mounted on the ESP (logs found or not).
+Release-EspLetters
 if (-not $guardOk) { exit 0 }
 
 $py = $null
