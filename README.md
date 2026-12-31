@@ -76,10 +76,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_display.ps1
 - 自动抓取 VBIOS 后的 `--resume` 续装会带上第一次运行时的选择（`--tpc` 或 `--no-tpc`）。
 - 开启后日志出现 `tpc_unlk=1 sms=24`，关闭时为 `tpc_unlk=0 sms=22`。详见 [`efi/README.md`](efi/README.md)。
 
-## 闪屏与刷新率
+## 闪屏
 
-- **高刷新率偶发闪**：2560×1440 建议 120 Hz（最稳），144 Hz 可试；165 / 180 Hz 约用掉 DP1.2 HBR2 带宽的 92% / 98%，超出余量会偶发黑一下，属于带宽上限。颜色深度用 8 bpc，关闭 Adaptive-Sync / HDR。
-- **空闲或打开应用时黑一下马上恢复**（看视频、玩游戏不闪）：GPU 省电频率与加速频率切换导致显示链路短暂失锁。把 NVIDIA 控制面板 → 管理 3D 设置 → 电源管理模式改为“首选最大性能”，或运行：
+空闲或打开应用时黑一下、马上恢复（看视频、玩游戏时稳定不闪）：GPU 在省电频率与加速频率之间切换，显示链路短暂失锁。把显卡锁在最高性能即可：
+
+- NVIDIA 控制面板 → 管理 3D 设置 → 全局设置 → 电源管理模式 → **首选最大性能**。
+
+等效的自动方式（可选）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\performance_mode.ps1
