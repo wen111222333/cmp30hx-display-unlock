@@ -249,7 +249,7 @@ try {
                 Info '本次开机 EFI 有运行。'
                 if ($txt -and ($txt -notmatch 'HANDOFF_READY')) { Manual '本次 EFI 日志里没有 HANDOFF_READY：EFI 运行了但交接失败（请看诊断报告第 4 节日志末尾）。' }
             } else {
-                Manual ("最新 EFI 日志早于本次开机（{0}）：本次开机显示 EFI 没有运行。最可能是主板固件不执行 BootNext（X99 等老主板常见）或 Secure Boot 拦截。Windows 内能做的只有重新布防 BootNext（见下）；若重启后日志仍不更新，请在启动菜单手动选 「CMP30HX NOFLR Display」 验证。" -f $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
+                Manual ("最新 EFI 日志早于本次开机（{0}）：本次开机显示 EFI 没有运行。最可能是主板固件不执行 BootNext（部分老主板常见）或 Secure Boot 拦截。Windows 内能做的只有重新布防 BootNext（见下）；若重启后日志仍不更新，请在启动菜单手动选 「CMP30HX NOFLR Display」 验证。" -f $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
             }
         }
     }

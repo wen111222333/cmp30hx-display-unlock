@@ -113,7 +113,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 
 - **Secure Boot on** → turn it off in BIOS, or reinstall with "Secure Boot 自签 EFI" and append `CMP30HX-SB.cer` to BIOS Authorized Signatures (db).
 - **Legacy / CSM boot** → switch to pure UEFI and reinstall.
-- **Firmware ignores `BootNext` (common on older X99 boards)** → pick `CMP30HX NOFLR Display` in the firmware boot menu, or put it first in BIOS.
+- **Firmware ignores `BootNext` (common on some older boards)** → pick `CMP30HX NOFLR Display` in the firmware boot menu, or put it first in BIOS.
 - **Missing `BOOTX64.EFI` / `DISPLAY.EFI` / installer files** → rerun `CMP30HX-Setup.exe` (or `Check-And-Fix.cmd` restores `DISPLAY.EFI`).
 - **No `HANDOFF_READY` in the EFI log** / **post-Gen3 FLR failed** → send the report; the latter can be bypassed with `-NoEfiGen3` / unticking "EFI Gen3 阶段".
 - **30HX device status not OK (driver not loaded / possibly Code 43)** → check Device Manager; a modified driver is required (RainCandy 621.72 recommended, not mandatory); the official signed driver may give Code 43.
@@ -151,7 +151,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 - End-to-end display unlock is fully tested only on **ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33**; other brands / boards / drivers / VBIOS need their own verification.
 - **Colorful 30HX (`90.16.58.00.27`)** VBIOS override was verified against the card's stock ROM (same layout, 77 edits, 0 warnings, output hash matches the file built on that machine); no monitor/EDID was attached there, so DP output is still to be confirmed. Other 30HX VBIOS layouts are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` — run `--diagnose` and send the output / `.rom` for an adapter (see section 1b).
 - **A modified driver is required**; RainCandy 621.72 is only a recommendation (fully tested), not mandatory; the official signed driver was not made to work (one report so far, root cause not isolated).
-- EFI Gen3 retrain poll logged `retrain=false` in both stages on the test box: **actual link training is done by the Windows task** (~7–9 s); boards where RM reports Gen1/Gen2 only (X99 report) are **not verified**.
+- The EFI Gen3 retrain poll logs `retrain=false` in both stages on the test box: **actual link training is done by the Windows task**, which steps through `SET(2)` then `SET(3)` and retries every 200 ms during the first 20 s; on the test box the boot task reached Gen3 x16 on attempt 1.
 - ReBAR 8 GiB activation, Secure Boot **on** + self-signed EFI, hardware NVDEC / NVENC codec tests and DVI (J5) are not verified/tested.
 - Refresh rates: 2560×1440 8 bpc works at 60 / 75 / 100 / 144 Hz (single card / monitor; 144 Hz is close to the limit and may flicker over long runs, 120 Hz is safest); 165 / 180 Hz exceed the DP 1.2 HBR2 margin and may be unstable.
 - Idle / app-open blink (stable while playing video / gaming) **may** be the display link briefly losing lock during GPU power-state transitions (hypothesis, no register-level measurement); locking max performance usually avoids it (`performance_mode.ps1`).

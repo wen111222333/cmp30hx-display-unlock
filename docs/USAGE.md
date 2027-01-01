@@ -112,7 +112,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 - **Secure Boot 开启** → 进 BIOS 关闭；或重跑安装器勾选“Secure Boot 自签 EFI”，把 `C:\ProgramData\cmp-display\CMP30HX-SB.cer` 加入 BIOS Authorized Signatures (db) 后重启。
 - **Legacy / CSM 启动** → 改纯 UEFI 后重装。
-- **主板不执行 `BootNext`（X99 等老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或 BIOS 里置顶；EFI 从未运行且日志早于本次开机时 `Check-And-Fix` 会提示。
+- **主板不执行 `BootNext`（部分老主板常见）** → 重启按启动菜单键手动选 `CMP30HX NOFLR Display` 验证，或 BIOS 里置顶；EFI 从未运行且日志早于本次开机时 `Check-And-Fix` 会提示。
 - **ESP 没有 `BOOTX64.EFI` / `DISPLAY.EFI` / 安装文件缺失** → 重跑 `CMP30HX-Setup.exe`（或先跑 `Check-And-Fix.cmd` 补 `DISPLAY.EFI`）。
 - **EFI 日志缺 `HANDOFF_READY`** / **post-Gen3 FLR 失败** → 附诊断报告；后者可重装时 `-NoEfiGen3` / 取消勾选“EFI Gen3 阶段”退回单 EFI。
 - **30HX 设备状态不是 OK（驱动没加载 / 可能 Code 43）** → 先看设备管理器错误代码；本解锁需要修改版驱动，RainCandy 621.72 只是建议、不是必须；官方原签可能 Code 43。
@@ -151,7 +151,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 - 显示解锁端到端仅在 **ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33** 上完整实测；其它品牌 / 板型 / 驱动 / VBIOS 需自行验证。
 - **七彩虹 30HX（`90.16.58.00.27`）** 的 VBIOS 覆盖已用其实卡原厂 ROM 验证（同一布局、77 处编辑、0 warning，输出 hash 与实机生成一致）；该机当时未接显示器/EDID，DP 点亮待确认。其它 30HX VBIOS 按结构自动适配、**未逐一实测**；缺锚点会提示 `needs a dedicated adapter`，可先跑 `--diagnose` 提供输出 / `.rom` 适配（详见第 1b 节）。
 - **修改版驱动是必须的**；RainCandy 621.72 只是建议（完整实测），不是必须；官方原签驱动未跑通（目前仅一例反馈，原因未定位）。
-- EFI Gen3 的 Retrain 位轮询在本机两阶段均 `retrain=false`，**实际链路训练由 Windows 任务完成**（约 7–9 秒）；在 RM 只报 Gen1/Gen2 的板子（X99 报告）上效果**尚未实测**。
+- EFI Gen3 的 Retrain 位轮询在本机两阶段均 `retrain=false`，**实际链路训练由 Windows 任务完成**：任务先 `SET(2)` 再 `SET(3)` 分步训练，启动前 20 秒每 200ms 重试，本机实测开机 attempt 1 成功到 Gen3 x16。
 - ReBAR 8 GiB 实际生效未在本机验证；Secure Boot **开启** + 自签 EFI 未实测；NVDEC / NVENC 只做熔丝影子清理与用户态 DLL 检查，无硬件编解码实测；DVI（J5）未接屏实测。
 - 刷新率：2560×1440 8 bpc 下 60 / 75 / 100 / 144 Hz 测试通过（单卡单显示器；144 Hz 已接近带宽上限，长时间可能偶发闪屏，120 Hz 最稳）；165 / 180 Hz 超出 DP1.2 HBR2 带宽余量，可能不稳定。
 - 闪屏：空闲 / 打开应用时黑一下（看视频、玩游戏稳定）**可能**是 GPU 省电与加速频率切换时链路短暂失锁（推测，未做寄存器 / 链路级测量）；锁最高性能通常可避免（`performance_mode.ps1`）。
