@@ -143,6 +143,8 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ## 7. 注意与已知限制
 
+- **个人测试用，可能有 bug，可能存在解锁失败、无法进系统等问题；使用前请准备好系统恢复工具（核显 / 第二显卡、Windows 安装盘或 WinRE / 恢复 U 盘、VBIOS 备份与 `Emergency-Restore.cmd`）。**
+
 - 显示解锁端到端仅在 **ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33** 上完整实测；其它品牌 / 板型 / 驱动 / VBIOS 需自行验证。
 - **七彩虹 30HX（`90.16.58.00.27`）** 的 VBIOS 覆盖已用其实卡原厂 ROM 验证（同一布局、77 处编辑、0 warning，输出 hash 与实机生成一致）；该机当时未接显示器/EDID，DP 点亮待确认。其它 30HX VBIOS 按结构自动适配、**未逐一实测**；缺锚点会提示 `needs a dedicated adapter`，可先跑 `--diagnose` 提供输出 / `.rom` 适配（详见第 1b 节）。
 - **修改版驱动是必须的**；RainCandy 621.72 只是建议（完整实测），不是必须；官方原签驱动未跑通（目前仅一例反馈，原因未定位）。

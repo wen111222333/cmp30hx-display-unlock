@@ -108,4 +108,4 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 
 ## 免责声明
 
-硬件研究 / 个人使用，测试版，风险自负。修改引导项或 GPU 注册表存在无法启动、黑屏风险，请保留核显 / 第二张显卡或恢复 U 盘；出问题可运行“恢复原状”、`uninstall_display.ps1` 或 `Emergency-Restore.cmd`。开核可能提高功耗 / 温度或让个别卡不稳定。未修改 NVIDIA 驱动文件、未刷写 SPI、未烧写熔丝。
+**个人测试用，可能有 bug，可能存在解锁失败、无法进系统等问题；使用前请准备好系统恢复工具（核显 / 第二张显卡、Windows 安装盘或 WinRE / 恢复 U 盘、VBIOS 备份与 `Emergency-Restore.cmd`）。** 硬件研究 / 个人使用，测试版，风险自负。修改引导项或 GPU 注册表存在无法启动、黑屏风险，请保留核显 / 第二张显卡或恢复 U 盘；出问题可运行“恢复原状”、`uninstall_display.ps1` 或 `Emergency-Restore.cmd`。开核可能提高功耗 / 温度或让个别卡不稳定。未修改 NVIDIA 驱动文件、未刷写 SPI、未烧写熔丝。

@@ -572,6 +572,7 @@ class MainForm : Form
             "安装器 " + GuiVersion + "  ·  发布 " + ReleaseTag + "\r\n\r\n" +
             "仓库 / Releases：\r\nhttps://github.com/wen111222333/cmp30hx-display-unlock\r\n\r\n" +
             "要点：\r\n" +
+            "• 个人测试用，可能有 bug，可能存在解锁失败、无法进系统等问题；使用前请准备好系统恢复工具（核显/第二显卡、Windows 安装盘或 WinRE/恢复 U 盘、VBIOS 备份、Emergency-Restore.cmd）。\r\n" +
             "• 不刷写 VBIOS / 熔丝、不改驱动文件；显示解锁需要修改版（魔改）驱动（建议 RainCandy 621.72，其它修改版也可以），官方原签驱动未跑通。\r\n" +
             "• 开核 / ReBAR / 自签 EFI / EFI Gen3 阶段 / Gen3 稳定性收在“高级选项”里，默认使用推荐配置。\r\n" +
             "• 命令行：CMP30HX-Setup.exe --status | --self-test | --collect | --clean-old | --uninstall [--yes] | --resume\r\n" +

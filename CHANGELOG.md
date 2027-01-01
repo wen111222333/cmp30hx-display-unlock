@@ -1,6 +1,7 @@
 ﻿# 更新日志
 
 ## v1.0.8 — 2027-01-01
+- **免责声明**：README / README.en / docs/USAGE / GUI“关于”加入“个人测试用，可能有 bug，可能存在解锁失败、无法进系统等问题；使用前请准备好系统恢复工具（核显/第二显卡、Windows 安装盘或 WinRE/恢复 U 盘、VBIOS 备份与 Emergency-Restore.cmd）”。
 - **boot_health / Gen1 提示 / 文档一致性修复**：`scripts\boot_health.ps1` 读取同一轮开机 Gen3 阶段 + 显示阶段两份 EFI 日志（不再只看最新一个文件导致 `ran=no/HANDOFF_READY=no/Gen3Stage=no` 误报，实测输出 `Gen3Stage=yes HANDOFF_READY=yes DISPLAY=yes ... OK`）；`check_and_fix.ps1` / `tools\gen3set\Gen3Set.cs` 在 RM 报 `max=Gen1/Gen2` 时先核对本轮 EFI 日志是否含 Gen3 阶段（`FLR=gen3-stage` / `CMPUNLOCKER-GEN3STAGE` / `POST_GEN3`），没有则提示先重装/补齐两级 EFI 并重启，不再直接归因为插槽/芯片组/延长线限制（Firefly-hello 旧单阶段 EFI 案例）；`scripts/README.md` 更新 5 触发器与 `boot_health` 描述；`CMP30HXSetup.cs` 注释改为 `build.ps1` / Release zip 来源。
 - **仓库不再提交编译后的 `CMP30HX-Setup.exe`（版本 / 文档 / 源码一致性）**：此前仓库根目录跟踪的 EXE 无法与源码逐字节对应——.NET Framework 自带的 `csc` 不支持 `/deterministic`，每次编译都会写入新的 PE 时间戳、MVID 等（同一源码两次编译 SHA-256 不同）。现改为：EXE 加入 `.gitignore`、不再跟踪；以 `tools/oneclick/CMP30HXSetup.cs` 为唯一来源，新增 `tools/oneclick/build.ps1` 从源码构建并打印大小 / SHA-256 / `GuiVersion` / `ReleaseTag`；Release zip 提供按该 tag 源码构建的 `CMP30HX-Setup.exe`；CI 用 `build.ps1` 重新编译并检查仓库里没有跟踪任何 `CMP30HX-Setup.exe`。文档同步改为“Release zip / `build.ps1` 构建”，并核对 GUI v1.2.0、Release `v1.0.8`、`CHANGELOG` 与文档版本描述一致。
 

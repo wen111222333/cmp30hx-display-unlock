@@ -144,6 +144,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 
 ## 7. Limitations and notes
 
+- **For personal testing only: it may have bugs, the unlock may fail, and the system may fail to boot. Prepare system recovery tools before use (iGPU / second GPU, Windows install media or WinRE / recovery USB, VBIOS backup and `Emergency-Restore.cmd`).**
 - End-to-end display unlock is fully tested only on **ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33**; other brands / boards / drivers / VBIOS need their own verification.
 - **Colorful 30HX (`90.16.58.00.27`)** VBIOS override was verified against the card's stock ROM (same layout, 77 edits, 0 warnings, output hash matches the file built on that machine); no monitor/EDID was attached there, so DP output is still to be confirmed. Other 30HX VBIOS layouts are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` — run `--diagnose` and send the output / `.rom` for an adapter (see section 1b).
 - **A modified driver is required**; RainCandy 621.72 is only a recommendation (fully tested), not mandatory; the official signed driver was not made to work (one report so far, root cause not isolated).
