@@ -35,6 +35,7 @@ Unregister-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Confirm:$false -ErrorAct
 Unregister-ScheduledTask -TaskName 'CMP30HX-DumpResume' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'CMP30HX-MaxPerf' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'CMP30HX-BootHealth' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'CMP30HX-PowerLimit' -Confirm:$false -ErrorAction SilentlyContinue
 # release the optional nvidia-smi clock lock if the performance-mode task was used
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & "$env:SystemRoot\System32\nvidia-smi.exe" -rgc *> $null
