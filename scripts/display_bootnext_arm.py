@@ -45,48 +45,6 @@ def read_order():
     return list(struct.unpack(f"<{len(raw) // 2}H", raw)) if raw else []
 
 
-def _entry_info(i):
-    """Return (description, file_path) for Boot%04X, or (None, '') if unreadable."""
-    raw = h.read_var(f"Boot{i:04X}")
-    if raw is None:
-        return None, ""
-    try:
-        _attrs, desc, fpl = h.parse_load_option(raw)
-    except Exception:
-        return None, ""
-    path = ""
-    pos = 0
-    while pos + 4 <= len(fpl):
-        t, st, length = struct.unpack_from("<BBH", fpl, pos)
-        if length < 4 or pos + length > len(fpl):
-            break
-        if t == 0x04 and st == 0x04:  # Media Device Path / File Path
-            path = fpl[pos + 4 : pos + length].decode("utf-16le", errors="replace").rstrip("\x00")
-        if t == 0x7F and st == 0xFF:
-            break
-        pos += length
-    return desc, path
-
-
-def stabilize_boot_order(order, ours=()):
-    """Keep a real Windows Boot Manager entry first.
-
-    Some MSI H81 firmware (V6.8) promotes a device-less duplicate
-    'Windows Boot Manager' boot entry (BootXXXX with no file path, seen after a
-    BootNext boot) to the front of BootOrder; selecting it can drop into the
-    firmware boot menu or stall.  Move entries whose file path is really
-    \\EFI\\Microsoft\\Boot\\bootmgfw.efi ahead of the rest, removing our one-shot
-    slots from BootOrder.  Other entries keep their relative order.
-    """
-    rest = [x for x in order if x not in ours]
-    real_win = []
-    for i in rest:
-        desc, path = _entry_info(i)
-        if desc == "Windows Boot Manager" and path.lower().replace("/", "\\").endswith(r"\efi\microsoft\boot\bootmgfw.efi"):
-            real_win.append(i)
-    return real_win + [x for x in rest if x not in real_win]
-
-
 def arm():
     order = read_order()
     ours = our_slots()
@@ -112,8 +70,7 @@ def arm():
     else:
         action = "reused"
 
-    new_order = stabilize_boot_order(order, ours)
-    reordered = new_order != [x for x in order if x not in ours]
+    new_order = [x for x in order if x not in ours]
     if new_order != order:
         h.write_var("BootOrder", struct.pack(f"<{len(new_order)}H", *new_order))
 
@@ -124,9 +81,8 @@ def arm():
     order2 = read_order()
     if any(x in order2 for x in ours):
         raise RuntimeError("one-shot slot still in BootOrder after cleanup")
-    print("ARMED BootNext=Boot%04X (%s, %s); BootOrder=%s%s"
-          % (slot, action, DESC, "/".join("Boot%04X" % x for x in order2),
-             " (real Windows Boot Manager moved first)" if reordered else ""))
+    print("ARMED BootNext=Boot%04X (%s, %s); BootOrder=%s"
+          % (slot, action, DESC, "/".join("Boot%04X" % x for x in order2)))
 
 
 def uninstall():
