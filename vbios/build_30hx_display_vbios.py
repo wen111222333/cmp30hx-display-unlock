@@ -20,32 +20,41 @@ the expected skeleton bytes at every edit site
 recomputes every sum8 checksum block (segment boundaries found from the PCIR
 images and the 0x200-aligned "VN"/"NV" section headers).  The stock Option ROM
 from VBIOS 90.16.58.00.21 (ASUS) is the reference layout and its pinned
-output is 8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee; a
-second verified sample is Colorful 30HX VBIOS 90.16.58.00.27 (full 1,047,040 B
-GPU-Z dump, Option ROM 082e0ae1...): it hits the same anchors, gets the same
-77 edits with no warnings and builds de1ef5e71312a9bd8136e238652e3418c206a742733330ad10bf2e57e9e3a040
-on the card itself as well.  That verifies the VBIOS patch on Colorful, not DP
-output yet (no monitor/EDID was attached on that machine).  A different 30HX
-VBIOS with the same layout gets the same edits and its own output hash.
+default (full TU116) output is
+585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd; the
+display-tables-only fallback (`--display-only`) output is
+8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee.  A second
+verified sample is Colorful 30HX VBIOS 90.16.58.00.27 (full 1,047,040 B GPU-Z
+dump, Option ROM 082e0ae1...): the display-tables-only run hits the same
+anchors, gets the same 77 edits with no warnings and builds
+de1ef5e71312a9bd8136e238652e3418c206a742733330ad10bf2e57e9e3a040; the full
+default builds the same TU116 edits on that layout (hash not pinned because
+the Colorful dump is not shipped).  That verifies the VBIOS patch on Colorful,
+not DP output yet (no monitor/EDID was attached on that machine).  A different
+30HX VBIOS with the same layout gets the same edits and its own output hash.
 If an anchor is missing the script stops with an explicit message instead of
 writing a broken image; run with --diagnose to print every anchor candidate
 (send the diagnose output or the .rom to add an adapter for a new layout).
 
-The patch restores the display tables that the mining VBIOS gutted:
+The patch restores the tables that the mining VBIOS gutted:
   * BIT token display-table pointers (TMDS / DISPLAY / DP)
   * GPIO v4.1 HPD entries for GPIO14/17/18/27
   * DCB 4.1 and Connector tables (J1 native DP + J5 HDMI/TMDS)
   * TMDS (BIT 'U') SOR_PLL / PADCTL / IED calibration and the DP (BIT 'd')
     header[11] + 120-byte LEVELS table
   * ENT PADCTL TX_PU entries
+  * DP before_lt SOR_PLL script (3 patches) — default ON, `--no-40hx-dp-script`
+  * PROG clock entries + P-State[0/3/6] records — default ON, `--no-40hx-clocks`
   * sum8 checksum blocks of every ROM segment
 
-The DP before_lt SOR_PLL script, the PROG clock entries and the P-State
-records are intentionally left at their stock values: patching them (as
-earlier builds did) made 2560x1440 at 120/144 Hz flicker on the test 30HX,
-while the display-tables-only override is stable at 60/75/100/144 Hz
-(8 bpc, DP 1.2 HBR2).  165/180 Hz exceed the HBR2 bandwidth margin of this
-monitor and flicker regardless.
+The default full output 585ecb87... matches a retail ASUS GTX 1660 Super
+(90.16.42.00.60) DP/clock/P-State tables and was stable in a short
+2560x1440@179 Hz test on the test 30HX.  `--display-only` (or omitting the
+optional parts) produces the conservative 8e958d28... override.  The legacy
+positive flags `--with-40hx-clocks` / `--with-40hx-dp-script` are still
+accepted for compatibility (the parts are enabled by default).
+Do NOT use the retail GTX 1660 Ti P-State[6] record: it differs in 7 bytes
+and causes Code 43 on the 30HX.  Single-card short-term observations.
 """
 import argparse
 import hashlib
@@ -58,7 +67,8 @@ ROM_LEN = 0x4FE00
 FULL_DUMP_LEN = 0xFFA00
 STOCK_ROM_SHA = "107fab88d5c6f51a345bf0fe9ce7b3941631b43ed4ef80b7a7c5ba3e4b3a6d46"
 STOCK_FULL_SHA = "ce9975efa96faf21db4b6f4efb5f2211267b933658424918f7d74b6730bdf000"
-TESTED_OUTPUT_SHA = "8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee"
+DISPLAY_ONLY_OUTPUT_SHA = "8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee"
+TESTED_OUTPUT_SHA = "585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd"
 FINAL_SHA = TESTED_OUTPUT_SHA
 # Verified second sample: Colorful CMP 30HX, VBIOS 90.16.58.00.27, full
 # 1,047,040-byte GPU-Z dump.  No ROM is shipped in the repo - hashes only.
@@ -67,8 +77,8 @@ COLORFUL_STOCK_ROM_SHA = "082e0ae1a95fc706467e09d0d00f37c0aac58c469a3e2e5ba90e19
 COLORFUL_OUTPUT_SHA = "de1ef5e71312a9bd8136e238652e3418c206a742733330ad10bf2e57e9e3a040"
 # stock Option ROM sha256 -> (label, verified output sha256)
 KNOWN_STOCK_ROMS = {
-    STOCK_ROM_SHA: ("ASUS 90.16.58.00.21 reference (hardware-tested)", TESTED_OUTPUT_SHA),
-    COLORFUL_STOCK_ROM_SHA: ("Colorful 90.16.58.00.27 (card dump verified; DP output not yet confirmed)", COLORFUL_OUTPUT_SHA),
+    STOCK_ROM_SHA: ("ASUS 90.16.58.00.21 reference (hardware-tested, full TU116)", TESTED_OUTPUT_SHA),
+    COLORFUL_STOCK_ROM_SHA: ("Colorful 90.16.58.00.27 display-only sample (DP output not yet confirmed)", COLORFUL_OUTPUT_SHA),
 }
 KNOWN_FULL_DUMPS = {
     STOCK_FULL_SHA: "ASUS 90.16.58.00.21 full dump",
@@ -125,6 +135,41 @@ DISPLAY_TABLE_SIZE = 0x2FC  # DISPLAY table sits right before the TMDS table
 DP_TABLE_MAGIC = bytes.fromhex("420d02")
 DP_LEVELS_REL = 0x1B
 DP_HDR11_REL = 0x0B
+# --- Optional experimental 40HX-style patches (default OFF, only with flags) ---
+# DP (BIT 'd') before_lt SOR_PLL script patches, offsets relative to DP table.
+DP_SCRIPT_PATCHES = [
+    (-0xADD, "6e38c16140fcffffff01000000", "6e38c161400cf0ffff42040000", "DP_PLL_CTL"),
+    (-0xAD0, "7a0cc0614010030001", "7a0cc0614010030505", "DP_SOR_PLL0"),
+    (-0xABE, "7ab8c1614000050000", "7ab8c1614000050038", "DP_SOR_PLL4"),
+]
+# Target PROG clock entries (3 bytes each, 11 entries, stride 0x1C).
+PROG_VALUES = [
+    bytes.fromhex("129300"), bytes.fromhex("124401"), bytes.fromhex("129501"),
+    bytes.fromhex("121c02"), bytes.fromhex("128802"), bytes.fromhex("122a03"),
+    bytes.fromhex("020100"), bytes.fromhex("020200"), bytes.fromhex("020300"),
+    bytes.fromhex("020300"), bytes.fromhex("020300"),
+]
+PROG_ENTRY_COUNT = 11
+PROG_ENTRY_STRIDE = 0x1C
+PROG_ENTRY_TAIL = bytes.fromhex("ff000000000000000000ff0000ff0000ff0000ff0000ffffff")
+# P-State table: NPDE section header followed by 65-byte P-State records.
+PSTATE_HEADER_MAGIC = b"NPDE\x01\x01\x14\x00"
+PSTATE_RECORDS_OFFSET = 0x1F
+PSTATE_RECORD_SIZE = 65
+PSTATE_RECORDS = {
+    0: bytes.fromhex(
+        "07000000ff85022c41a10058021c029600950195416500760249829d00930093c024002b021c4292001c02"
+        "1c02870038042a030e010100014000001c021cc28a00"
+    ),
+    3: bytes.fromhex(
+        "0c080302ff85022c010d0257035783f60189138953e204570357c310021c029581ca002b021c82e7011c02"
+        "1c02870038042a834c01030003c00000c1021c825101"
+    ),
+    6: bytes.fromhex(
+        "0f0c0402ff85022c010d0257035783f601591b595bd606570357c310021c029581ca002b021c82e7011c02"
+        "1c02870038042a834c01030003c00000c1021c825101"
+    ),
+}
 # ENT PADCTL TX_PU entries: "6e30c16160ff0fffff00" + hi(30/40/50) + 00 00 -> hi=0x20.
 PADCTL_PATTERN = bytes.fromhex("6e30c16160ff0fffff00")
 PADCTL_OLD_HI = (0x30, 0x40, 0x50)
@@ -335,6 +380,57 @@ def find_dp_table(rom: bytes):
     return dp, mode
 
 
+def find_prog_entries(rom: bytes) -> int:
+    """Return the offset of PROG entry 0 (11 entries of 0x1C bytes)."""
+    tail = PROG_ENTRY_TAIL
+    raw_hits = set(find_all(rom, tail))
+    starts = []
+    for x in sorted(raw_hits):
+        if (x - PROG_ENTRY_STRIDE) in raw_hits:
+            continue  # not the first entry of a run
+        if all((x + k * PROG_ENTRY_STRIDE) in raw_hits for k in range(1, PROG_ENTRY_COUNT)):
+            starts.append(x - 3)
+    if len(starts) == 1:
+        return starts[0]
+    if not starts:
+        raise SystemExit(
+            "PROG clock table not found (no run of 11 entries with the expected 0x1C stride/tail) - "
+            "unsupported VBIOS layout"
+        )
+    raise SystemExit(f"ambiguous PROG table candidates: {[hex(s) for s in starts]}")
+
+
+def find_pstate_records(rom: bytes) -> int:
+    """Return the offset of P-State record 0 (NPDE section header + 0x1F)."""
+    cands = []
+    for h in find_all(rom, PSTATE_HEADER_MAGIC):
+        rec = h + PSTATE_RECORDS_OFFSET
+        if rec + 8 * PSTATE_RECORD_SIZE > len(rom):
+            continue
+        if (rom[rec] == 0x07 and rom[rec + 1 * PSTATE_RECORD_SIZE] == 0xFF
+                and rom[rec + 3 * PSTATE_RECORD_SIZE] == 0x0C
+                and rom[rec + 6 * PSTATE_RECORD_SIZE] == 0x0F):
+            cands.append(rec)
+    if len(cands) == 1:
+        return cands[0]
+    anchor = bytes.fromhex("ff85022c")
+    hits = [i - 4 for i in find_all(rom, anchor)]
+    hits = [s for s in hits if 0 <= s and s + 7 * PSTATE_RECORD_SIZE <= len(rom)
+            and rom[s] == 0x07 and rom[s + 3 * PSTATE_RECORD_SIZE] == 0x0C
+            and rom[s + 6 * PSTATE_RECORD_SIZE] == 0x0F
+            and rom[s + 4:s + 8] == anchor
+            and rom[s + 3 * PSTATE_RECORD_SIZE + 4:s + 3 * PSTATE_RECORD_SIZE + 8] == anchor
+            and rom[s + 6 * PSTATE_RECORD_SIZE + 4:s + 6 * PSTATE_RECORD_SIZE + 8] == anchor]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits and not cands:
+        raise SystemExit(
+            "P-State table not found (no NPDE section with 65-byte P-State records) - "
+            "this 30HX VBIOS has a different layout and needs a dedicated adapter"
+        )
+    raise SystemExit(f"ambiguous P-State table candidates: {[hex(c) for c in cands + hits]}")
+
+
 def find_dcb_and_connector(rom: bytes):
     """Return (dcb_hdr, dcb_entries, conn_hdr, conn_entries, already_patched)."""
     holders = find_all(rom, DCB_PLACEHOLDER)
@@ -445,7 +541,7 @@ def fix_checksums(raw: bytearray, touched, report: dict):
 # ---------------------------------------------------------------------------
 # Patching
 # ---------------------------------------------------------------------------
-def build(stock_rom: bytes):
+def build(stock_rom: bytes, with_40hx_clocks: bool = True, with_40hx_dp_script: bool = True):
     """Patch a stock 30HX Option ROM; returns (bytearray, report dict)."""
     if len(stock_rom) != ROM_LEN:
         raise SystemExit(f"internal error: Option ROM must be {ROM_LEN} bytes, got {len(stock_rom)}")
@@ -644,6 +740,44 @@ def build(stock_rom: bytes):
         raise SystemExit("no ENT PADCTL TX_PU entries found - unsupported VBIOS layout")
     report["padctl_sites"] = padctl
 
+    # 7b. Optional experimental 40HX-style patches (default OFF).
+    if with_40hx_dp_script:
+        for rel, old_hex, new_hex, label in DP_SCRIPT_PATCHES:
+            off = dp_off + rel
+            if off < 0 or off + len(bytes.fromhex(new_hex)) > len(raw):
+                raise SystemExit(f"[{label}] DP script offset out of range")
+            cur = bytes(raw[off:off + len(bytes.fromhex(new_hex))])
+            if cur == bytes.fromhex(new_hex):
+                report["already"] += 1
+            elif cur == bytes.fromhex(old_hex) or dp_mode == "magic":
+                put_any(off, bytes.fromhex(new_hex), label)
+            else:
+                raise SystemExit(f"[{label}] @0x{off:x}: unexpected bytes {cur.hex()} - unsupported VBIOS layout")
+        report["40hx_dp_script"] = True
+    if with_40hx_clocks:
+        prog_off = find_prog_entries(raw)
+        ps_off = find_pstate_records(raw)
+        report["anchors"]["prog"] = prog_off
+        report["anchors"]["pstate"] = ps_off
+        for n in range(PROG_ENTRY_COUNT):
+            off = prog_off + n * PROG_ENTRY_STRIDE
+            if bytes(raw[off:off + 3]) == PROG_VALUES[n]:
+                report["already"] += 1
+            else:
+                put_any(off, PROG_VALUES[n], "PROG clock")
+        for idx, record in PSTATE_RECORDS.items():
+            off = ps_off + idx * PSTATE_RECORD_SIZE
+            cur = bytes(raw[off:off + PSTATE_RECORD_SIZE])
+            if cur == record:
+                report["already"] += 1
+                continue
+            if cur[0] != record[0]:
+                raise SystemExit(
+                    f"[P-State[{idx}]] @0x{off:x}: unexpected header 0x{cur[0]:02x} - unsupported VBIOS layout"
+                )
+            put_any(off, record, f"P-State[{idx}]")
+        report["40hx_clocks"] = True
+
     # 8. sum8 checksums for every modified segment.
     fix_checksums(raw, touched, report)
 
@@ -734,6 +868,16 @@ def main() -> int:
                          "the original dump file nor a VBIOS capture reboot")
     ap.add_argument("--check", action="store_true",
                     help="only check that the input is a supported 30HX VBIOS (patch in memory, do not write)")
+    ap.add_argument("--display-only", action="store_true",
+                    help="conservative fallback: patch display tables only (8e958d28...), keep stock DP before_lt/PROG/P-State")
+    ap.add_argument("--with-40hx-clocks", action="store_true",
+                    help="compatibility flag; PROG/P-State restoration is enabled by default")
+    ap.add_argument("--with-40hx-dp-script", action="store_true",
+                    help="compatibility flag; DP before_lt script restoration is enabled by default")
+    ap.add_argument("--no-40hx-clocks", action="store_true",
+                    help="omit PROG/P-State restoration (display tables + DP before_lt only)")
+    ap.add_argument("--no-40hx-dp-script", action="store_true",
+                    help="omit DP before_lt restoration (display tables + PROG/P-State only)")
     ap.add_argument("--diagnose", action="store_true",
                     help="read-only structural report (anchors, GPIO/PADCTL matches, build result/errors) for "
                          "other-brand 30HX VBIOS such as Colorful")
@@ -757,7 +901,13 @@ def main() -> int:
     stock_sha = sha256_hex(stock)
     print(f"input  {src} ({len(data)} bytes): CMP 30HX Option ROM sha256={stock_sha}"
           + f" ({describe_stock_rom(stock_sha)})")
-    rom, report = build(stock)
+    if args.display_only:
+        with_clocks = False
+        with_dp_script = False
+    else:
+        with_clocks = not args.no_40hx_clocks
+        with_dp_script = not args.no_40hx_dp_script
+    rom, report = build(stock, with_40hx_clocks=with_clocks, with_40hx_dp_script=with_dp_script)
     digest = sha256_hex(bytes(rom))
     already_patched = report["patched"] == 0 and report["already"] > 0
     print("anchors: " + " ".join(f"{k}=0x{v:x}" for k, v in report["anchors"].items()))

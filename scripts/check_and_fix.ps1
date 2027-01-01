@@ -854,7 +854,7 @@ Try-W {
         if ($vb -is [byte[]]) {
             $sha = [BitConverter]::ToString((New-Object Security.Cryptography.SHA256Managed).ComputeHash($vb)).Replace('-', '').ToLower()
             W ("  vbios (REG_BINARY): len={0}  sha256={1}" -f $vb.Length, $sha)
-        } else { W ("  vbios (REG_BINARY): (none)  [期望 len=327168 sha256=8e958d28... 当 VBIOS 为 90.16.58.00.21 时]") }
+        } else { W ("  vbios (REG_BINARY): (none)  [期望 len=327168 sha256=585ecb87...（完整 TU116 默认）或 8e958d28...（--display-only）当 VBIOS 为 90.16.58.00.21 时]") }
         foreach ($n in $profileNames) {
             $v = $p.$n
             if ($null -eq $v) { W ("  {0,-44} = (none)" -f $n) } else { W ("  {0,-44} = {1}" -f $n, $v) }

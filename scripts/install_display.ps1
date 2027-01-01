@@ -34,6 +34,8 @@ param(
     [switch]$SignEfi,
     [switch]$NoSignEfi,
     [switch]$NoEfiGen3,
+    [switch]$PowerLimit145,
+    [switch]$NoPowerLimit145,
     [switch]$NoPowerTweaks
 )
 $ErrorActionPreference = 'Stop'
@@ -46,7 +48,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
 $EfiSha = '752AFCF4D1FA61D2D5A5A94A849808EA9009677BBFC0CB95444DFD8AC4096401'
-$VbiosSha = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
+$VbiosSha = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 
 function Find-Python {
     $auto = @((Join-Path $InstallDir 'python\python.exe'))
@@ -200,7 +202,7 @@ if ($LASTEXITCODE -ne 0) { throw 'VBIOS override build failed' }
 $gotRom = (Get-FileHash -LiteralPath $romOut -Algorithm SHA256).Hash
 if ((Get-Item -LiteralPath $romOut).Length -ne 327168) { throw "built VBIOS override has unexpected size $((Get-Item -LiteralPath $romOut).Length)" }
 if ($gotRom -eq $VbiosSha) {
-    Write-Host "[+] vbios override built: $romOut sha256=$gotRom (tested 90.16.58.00.21 override)"
+    Write-Host "[+] vbios override built: $romOut sha256=$gotRom (tested full-TU116 90.16.58.00.21 override)"
 } else {
     Write-Host "[+] vbios override built (adapted to this card's VBIOS): $romOut sha256=$gotRom"
 }
@@ -377,6 +379,32 @@ if ($NoPowerTweaks) {
         & "$env:SystemRoot\System32\powercfg.exe" /setactive SCHEME_CURRENT 2>$null | Out-Null
         Write-Host '[+] power tweaks: Fast Startup disabled (HiberbootEnabled=0) and PCIe ASPM Off (AC/DC=0)'
     } catch { Write-Warning ('apply power tweaks failed (not fatal): ' + $_.Exception.Message) }
+}
+
+# 4c. Optional 145 W power limit with boot persistence (default: leave stock 125 W).
+#     GUI / installer passes -PowerLimit145 or -NoPowerLimit145; CLI callers that
+#     omit both leave any existing power-limit setting untouched.
+$powerScript = Join-Path $InstallDir 'power_mode.ps1'
+if (Test-Path -LiteralPath $powerScript) {
+    if ($PowerLimit145 -and -not $NoPowerLimit145) {
+        Write-Host '[+] 145 W power limit: applying and registering CMP30HX-PowerLimit boot task...'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $powerScript -Limit 145
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning ("power_mode.ps1 -Limit 145 failed (exit {0}); you can retry after reboot with: powershell -ExecutionPolicy Bypass -File `"$powerScript`" -Limit 145" -f $LASTEXITCODE)
+        }
+    } elseif ($NoPowerLimit145) {
+        $plBackup = Join-Path $InstallDir 'power-limit-before.json'
+        $plTask = Get-ScheduledTask -TaskName 'CMP30HX-PowerLimit' -ErrorAction SilentlyContinue
+        if ((Test-Path -LiteralPath $plBackup) -or $plTask) {
+            Write-Host '[+] 145 W power limit: restoring original limit and removing CMP30HX-PowerLimit...'
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $powerScript -Restore
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning ("power_mode.ps1 -Restore failed (exit {0}); retry after reboot with: powershell -ExecutionPolicy Bypass -File `"$powerScript`" -Restore" -f $LASTEXITCODE)
+            }
+        } else {
+            Write-Host '[+] 145 W power limit: OFF (stock 125 W default, no saved target)'
+        }
+    }
 }
 
 # 5. Arm BootNext for the next boot.

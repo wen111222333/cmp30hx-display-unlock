@@ -26,7 +26,8 @@ installed via rustup when missing.  Network access is required.
          dumper runs once before Windows, then run this installer again (or
          let the resume task do it).
   1. Validate the stock VBIOS and build the software override ROM
-     (vbios/build_30hx_display_vbios.py; tested sha256 8e958d28...).
+     (vbios/build_30hx_display_vbios.py; default full-TU116 tested sha256 585ecb87...;
+display-tables-only fallback 8e958d28... with --display-only).
   2. Extract the TU116 FWSEC from that ROM (efi/extract_fwsec.py; pinned
      f63a4c7b...).
   3. Download nv-uefi-unlocker (pinned release tag) and run its
@@ -103,6 +104,13 @@ Only build the EFI and print its path; do not run install_display.ps1.
 .PARAMETER SkipVerify
 Passed to install_display.ps1 (skip its post-install self-check).
 
+.PARAMETER PowerLimit145
+Opt in to the 145 W power limit with boot persistence: after install_display.ps1
+runs power_mode.ps1 -Limit 145 (immediate nvidia-smi -pl 145 + SYSTEM task
+CMP30HX-PowerLimit boot +45s auto-apply).  Default leaves the stock 125 W limit.
+.PARAMETER NoPowerLimit145
+Make sure the 145 W persistent limit is not active: runs power_mode.ps1 -Restore
+(restores the saved original limit and removes CMP30HX-PowerLimit).
 .PARAMETER NoPowerTweaks
 Do not disable Fast Startup / PCIe ASPM (install_display.ps1 -NoPowerTweaks).
 Default: installer disables both (original values saved to power-before-unlock.json
@@ -138,6 +146,8 @@ param(
     [switch]$SignEfi,
     [switch]$NoSignEfi,
     [switch]$NoEfiGen3,
+    [switch]$PowerLimit145,
+    [switch]$NoPowerLimit145,
     [switch]$NoPowerTweaks,
     [switch]$SkipInstall,
     [switch]$SkipVerify,
@@ -177,9 +187,9 @@ try { Unregister-ScheduledTask -TaskName 'CMP30HX-DumpResume' -Confirm:$false -E
 $PinPayload = '46D7E34C6A2FF5F496B6454A0FDC9118231E5860EFE6784965D2DA25674BE267'
 $PinFwsec = 'F63A4C7BC41B197962B92855D871A1A1723EF37410582E5579504ED1DF00727B'
 $PinBooter = 'BE0E00CA9379023438AD6466D9D9F38B2C97F694D54D154553E46479EDC96AF0'
-$PinRom = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
+$PinRom = '585ECB871016A4F02D64BB7E16BD32CE2F260115BB197C89AF4FDC93ECBA24CD'
 $PinPayloadC = '46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267'
-$PinRomC = '8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee'
+$PinRomC = '585ecb871016a4f02d64bb7e16bd32ce2f260115bb197c89af4fdc93ecba24cd'
 $TestedEfiSha = '752AFCF4D1FA61D2D5A5A94A849808EA9009677BBFC0CB95444DFD8AC4096401'
 
 function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -ForegroundColor Cyan }
@@ -715,6 +725,8 @@ if ($Rebar -and -not $NoRebar) { $instArgs += '-Rebar' }
 if ($Audio -and -not $NoAudio) { $instArgs += '-Audio' }
 if ($SignEfi -and -not $NoSignEfi) { $instArgs += '-SignEfi' }
 if ($NoEfiGen3) { $instArgs += '-NoEfiGen3' }
+if ($PowerLimit145 -and -not $NoPowerLimit145) { $instArgs += '-PowerLimit145' }
+elseif ($NoPowerLimit145) { $instArgs += '-NoPowerLimit145' }
 if ($NoPowerTweaks) { $instArgs += '-NoPowerTweaks' }
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & powershell.exe @instArgs | ForEach-Object { Write-Host ("    " + $_) }

@@ -35,7 +35,7 @@ The **清理旧版** button in the GUI utility row, `Clean-Old.cmd` in the repo 
 - Difference from "恢复原状 (uninstall)" / "救急恢复": those only remove this tool's own installation; **清理旧版** also handles leftovers of other 30HX unlock tools (old single-EFI installs, rommel, Gen2 AIO ...), so use it before upgrading from an old version or reinstalling
 - After cleaning, reinstall (`CMP30HX-Setup.exe` → 开始安装) and reboot
 
-## 2. Install and restore (GUI "30HX 解锁工具" v1.2.1)
+## 2. Install and restore (GUI "30HX 解锁工具" v1.2.2)
 
 `CMP30HX-Setup.exe` (Release zip root, display name **30HX 解锁工具**; the repo does not commit the binary - build it from source with `tools\oneclick\build.ps1`):
 
@@ -50,6 +50,7 @@ The **清理旧版** button in the GUI utility row, `Clean-Old.cmd` in the repo 
   - **Secure Boot：自签 EFI（高级）** — default OFF; creates / reuses a self-signed code-signing certificate `CN=CMP30HX-EFI-SelfSign`, signs `BOOTX64.EFI` + `DISPLAY.EFI`, exports `CMP30HX-SB.cer`; you must append it in BIOS → Key Management → Authorized Signatures (db); the installer never changes BIOS Secure Boot settings.
   - **EFI Gen3 阶段（推荐）** — default ON; `GEN3.CFG=1`: `BOOTX64.EFI` (Gen3 stage) → `DISPLAY.EFI` (display stage) → Windows; untick for `=0` (single EFI, Gen3 via Windows task only).
   - **Gen3 稳定性：关快速启动 + ASPM** — default ON; installer sets `HiberbootEnabled=0` and PCIe ASPM AC/DC=0, originals saved once to `power-before-unlock.json`, restored on uninstall or with `-NoPowerTweaks`.
+  - **功耗墙：145 W 开机保持（原厂 125 W）** — default OFF; ticking calls `power_mode.ps1 -Limit 145` (applies `nvidia-smi -pl 145` immediately and registers SYSTEM task `CMP30HX-PowerLimit`, boot +45s `-Apply` with retries); unticking restores the stock 125 W limit and removes the task (`-NoPowerLimit145`). CLI equivalents: `--power145` / `--no-power145` (GUI) or `-PowerLimit145` / `-NoPowerLimit145` (installers). Unlocking TPC + 145 W raises heat/power stress.
   - **音频：DP/HDMI 声音（实验性）** — default OFF; writes `\EFI\40HX\AUDIO.CFG=1`; the display-stage EFI exposes the hidden HDA function (30HX `10DE:1AEB`) and assigns its BAR0. Verified on ASUS 30HX + MSI H81M-E33: HDA controller / `NVIDIA High Definition Audio` / `P2710R-PRO (NVIDIA High Definition Audio)` endpoint enumerated OK; **actual audible playback and other motherboards are not confirmed** (root-port window layout dependent; failures affect audio only; see ESP `\EFI\40HX\HDAEXP.TXT`, common tags `VISIBLE_NO_ROOM` / `VISIBLE_RESOURCE_SKIPPED`).
   - Choices are remembered in `C:\ProgramData\cmp-display\gui-prefs.ini`; CLI flags override for that run.
 - Opening the window does **not** start installing (only `--uninstall`, `--resume`, a passed / dropped `.rom` etc. auto-start).
@@ -69,11 +70,11 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Check and fix (recommended) | double-click `Check-And-Fix.cmd` (auto-fix → two Desktop reports) |
 | Emergency restore (WinRE OK) | double-click `Emergency-Restore.cmd` or GUI 救急恢复 |
 | GUI CLI modes (no window, admin) | `CMP30HX-Setup.exe --status` / `--self-test` / `--collect` |
-| Option flags | `--tpc` / `--no-tpc`, `--rebar` / `--no-rebar`, `--sign-efi` / `--no-sign-efi`, `--efi-gen3` / `--no-efi-gen3`, `--power-tweaks` / `--no-power-tweaks`, `--resume` |
+| Option flags | `--tpc` / `--no-tpc`, `--rebar` / `--no-rebar`, `--audio` / `--no-audio`, `--sign-efi` / `--no-sign-efi`, `--efi-gen3` / `--no-efi-gen3`, `--power-tweaks` / `--no-power-tweaks`, `--power145` / `--no-power145`, `--resume` |
 | Uninstall | GUI 恢复原状（卸载） or `CMP30HX-Setup.exe --uninstall [--yes]` (or `scripts\uninstall_display.ps1`) |
 | Clean old version / other tool leftovers | GUI 清理旧版, `Clean-Old.cmd` or `CMP30HX-Setup.exe --clean-old` (or `scripts\clean_old_tools.ps1`) |
 | Verify / benchmark / stress | `verify_display.ps1`; `python scripts\bench_gpu.py`; `python scripts\bench_gpu.py --stress 60 [--json]` |
-| Power / clocks | `scripts\power_mode.ps1 -Limit 125\|145` (saves `TargetLimitW` and registers SYSTEM task `CMP30HX-PowerLimit`, boot+45s runs `-Apply` to keep it, retries until the driver is ready) / `-Status` / `-Restore` (removes the task and restores the original limit); `scripts\performance_mode.ps1` (lock 1500–2100 MHz) |
+| Power / clocks | **145 W power limit with boot persistence**: tick the GUI Advanced option (or `scripts\power_mode.ps1 -Limit 145` / installer `-PowerLimit145`) to apply `nvidia-smi -pl 145` immediately and register SYSTEM task `CMP30HX-PowerLimit` (saves `TargetLimitW`; boot+45s runs `-Apply`, retries until the driver is ready); `-Limit 125` or unticking in the GUI (`-NoPowerLimit145`) returns to the stock 125 W limit; `-Status` shows current/target/task state, `-Restore` removes the task and restores the original limit; **VBIOS override default output is the full TU116 tables `585ecb87…` (`--display-only` falls back to `8e958d28…`)**; `scripts\performance_mode.ps1` (lock 1500–2100 MHz) |
 | Switch PCIe target | `scripts\set_pcie_gen.ps1 -Gen 2` / `-Gen 3` (Gen3 → Gen2 takes effect after reboot) |
 | Collect reports | GUI 收集报告 or `scripts\collect_reports.ps1` (Desktop `CMP30HX-报告包-*.zip`) |
 | Verify release | `Verify-Release.cmd` (against `SHA256SUMS.txt`) |

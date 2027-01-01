@@ -11,8 +11,8 @@
 | 组件 | 说明 |
 |---|---|
 | `efi/cmpunlocker-30hx-display.patch`（[`efi/README.md`](efi/README.md)） | UEFI 显示解锁补丁：在 UEFI 阶段做 5 次易失特权写，打开显示引擎与显示熔丝影子，**交棒前不做 FLR**（NOFLR），把显示状态直接带进 Windows 驱动；可选两级 Gen3 阶段、NVDEC/NVENC 影子、TPC/ReBAR 开关。`efi/make_payload.py` 生成 5 写 / 4 门 payload |
-| `vbios/build_30hx_display_vbios.py`（[`vbios/README.md`](vbios/README.md)） | 结构驱动的 VBIOS 覆盖生成器：解析 BIT token，定位 TMDS / DISPLAY / DP / GPIO HPD / DCB / Connector / PADCTL 表，只补显示表并重算 sum8 校验；输出 327,168 字节 Option ROM，供驱动 `vbios` 注册表覆盖（不刷 SPI） |
-| 样本验证 | ASUS `90.16.58.00.21` 完整实测（输出 `8e958d28…`）；七彩虹 30HX `90.16.58.00.27` 已用实卡原厂 ROM 验证（同布局、77 处编辑、0 warning，输出 `de1ef5e7…` 与实机生成一致；该卡 DP 点亮待接屏确认） |
+| `vbios/build_30hx_display_vbios.py`（[`vbios/README.md`](vbios/README.md)） | 结构驱动的 VBIOS 覆盖生成器：解析 BIT token，定位 TMDS / DISPLAY / DP / GPIO HPD / DCB / Connector / PADCTL 表，补显示表并重算 sum8 校验；**默认补完整 TU116 表**（显示表 + DP `before_lt` + PROG/P-State，等同零售 GTX 1660 Super 表，参考输出 `585ecb87…`），`--display-only` 可退回只补显示表（`8e958d28…`）；输出 327,168 字节 Option ROM，供驱动 `vbios` 注册表覆盖（不刷 SPI） |
+| 样本验证 | ASUS `90.16.58.00.21` 完整实测（默认完整 TU116 输出 `585ecb87…`，只补显示表 `8e958d28…`）；七彩虹 30HX `90.16.58.00.27` 已用实卡原厂 ROM 验证（同布局、77 处编辑、0 warning，display-only 输出 `de1ef5e7…` 与实机生成一致；完整输出按同布局适配；该卡 DP 点亮待接屏确认） |
 | 底层脚本（可选） | `scripts/build_and_install.ps1` 串起从原厂 VBIOS 到安装的完整流程（`-StockVbios` / `-AutoDump`、`-TpcUnlock`、`-Rebar`、`-NoEfiGen3` 等）；`scripts/install_display.ps1` / `uninstall_display.ps1` 安装 / 卸载 EFI、策略文件与注册表覆盖 |
 
 不用 GUI 时的常用命令：
@@ -36,16 +36,16 @@ powershell -ExecutionPolicy Bypass -File scripts\build_and_install.ps1 -StockVbi
 
 - **不同：Booter staging 窗口要避开 TU116 的 ACR 落点** — 40HX 用 `IMAGE_BYTES = 0x1bfadc8`（窗口 `[FB-32MiB, FB-1MiB)`）在 30HX 上正好压到 TU116 Windows 驱动的 ACR 落点，残留 WPR 挡住 ACR，同一次开机驱动初始化失败（Code 43）；这里把它缩到 `0x200000`（2 MiB，窗口 `[FB-6MiB, FB-1MiB)`），不做 FLR 也能在同一次开机完成初始化。
 - **做法：只做 5 次易失特权写** — 打开 `DEBUGCTRL_PLM` / `FLOORSWEEP_PLM`，写 `RESET_PLM=0xff`、`WPR2_HI=0`、`WPR2_LO=0x1ffffe00`，交棒前把门关回；不写熔丝数据，解锁状态却能在无 FLR 的情况下带入 Windows。
-- **不同：VBIOS 只补显示表，不碰时钟表** — 40HX 需要重建 PROG / P-State 时钟表并重写 DP 脚本；30HX 的原厂时钟表本身可用，照搬这些补丁可能让 120 / 144 Hz 偶发闪屏（单卡 A/B 观察，证据有限），所以只补 BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`。
+- **不同：VBIOS 默认补完整 TU116 表（与零售 1660 Super 一致），可退回只补显示表** — 30HX 矿卡原厂 VBIOS 的 DP `before_lt`、`LEVELS`、PROG/P-State 都被改残；默认构建补回显示表（BIT 指针、GPIO、DCB/Connector、TMDS、DP `header[11]` + `LEVELS`、`PADCTL`）+ DP `before_lt` + PROG/P-State，输出 `585ecb87…`。2027-01-02 对照零售 ASUS GTX 1660 Super（TU116，`90.16.42.00.60`）确认这些表与零售 1660 Super 一致，并在 2560×1440@179 Hz 下短时实测基本不闪（此前 120/144 Hz 偶发黑闪未复现，单卡短测）；零售 GTX 1660 Ti 仅 `P-State[6]` 有 7 字节不同，直接套用会让 30HX 报 Code 43，不能混用。`--display-only` 仍可生成只补显示表的保守版 `8e958d28…`。
 - **做法：两级 EFI 兼顾 Gen3 与 NOFLR 显示** — Gen3 阶段需要 post-Gen3 FLR 清残留，而显示解锁不能做 FLR，于是拆成 `BOOTX64.EFI`（Gen3 阶段）→ `DISPLAY.EFI`（NOFLR 显示阶段，并在门还开着时重写一次 TLS）→ Windows；4 门负载与社区工具相同布局（SHA-256 `56e5addb…`）。
 - **配套**：结构驱动的 VBIOS 补丁生成器（核心）；一键 GUI 安装器、Check-And-Fix / 救急恢复 / 清理旧版 / 烤机 / 功耗 / 链路切换 / 开机健康记录等**附加工具**——把上面的思路做成可回滚、可诊断的日常工具。
 
-## 附加工具：CMP30HX-Setup.exe（GUI「30HX 解锁工具」v1.2.1）
+## 附加工具：CMP30HX-Setup.exe（GUI「30HX 解锁工具」v1.2.2）
 
 `CMP30HX-Setup.exe` 是**附加的一键安装 / 管理工具**（核心解锁代码仍是上面的 EFI 补丁与 VBIOS 覆盖生成器），把核心代码和常用脚本包装成 GUI。**仓库不提交编译后的 EXE**：可从源码用 `tools\oneclick\build.ps1` 构建，或直接使用 Release zip 里按该 tag 源码构建的 `CMP30HX-Setup.exe`（版本常量见 `tools/oneclick/CMP30HXSetup.cs` 的 `GuiVersion` / `ReleaseTag`）：
 
 - 安装 / 恢复：自动抓取本卡 VBIOS 或使用指定 `.rom`，构建覆盖与 EFI，写入 ESP 和注册表；**开始安装** / **恢复原状（卸载）**
-- 状态卡片、进度条、**高级选项 ▾**（开核默认关 / ReBAR 默认关 / **音频（实验性）默认关** / Secure Boot 自签默认关 / EFI Gen3 默认开 / Gen3 稳定性默认开）
+- 状态卡片、进度条、**高级选项 ▾**（开核默认关 / ReBAR 默认关 / **音频（实验性）默认关** / Secure Boot 自签默认关 / EFI Gen3 默认开 / Gen3 稳定性默认开 / **功耗墙 145 W 开机保持默认关**，不勾选保持/恢复原厂 125 W）
 - 工具按钮：刷新状态 / 跑分·自检 / 检查与修复（`Check-And-Fix.cmd`）/ 收集报告 / 救急恢复（`Emergency-Restore.cmd`，WinRE 可用）/ **清理旧版**（`Clean-Old.cmd`，卸载旧安装并备份清理 rommel / `CMP30HXUnlocker` / Gen2 AIO 等残留）/ 切 Gen3 / 切 Gen2
 - 关于 / 检查更新、悬停提示、记住选项（`gui-prefs.ini`）、失败自动打开日志、命令行 `--status` / `--self-test` / `--collect` / `--clean-old`
 
@@ -76,15 +76,17 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 音频：DP/HDMI 声音（实验性，默认关） | 上游 HDA 解锁步骤（写 `\EFI\40HX\AUDIO.CFG=1`）；在 ASUS 30HX + H81M-E33 上实测 HDA 控制器 `10DE:1AEB`、`NVIDIA High Definition Audio` 与 `P2710R-PRO (NVIDIA High Definition Audio)` 输出端点正常；实际播放声音与其他主板未确认（失败只影响音频，看 `HDAEXP.TXT`） |
 | 视频引擎 | EFI 熔丝阶段清 NVDEC / NVENC / VIDEO 禁用影子（仅检查用户态 DLL，无硬件编解码实测） |
 | Secure Boot 自签（可选，高级） | 自签 ESP 上的 EFI 并导出 `CMP30HX-SB.cer`，需手动把证书加入 BIOS db |
-| 安装器（附加，GUI v1.2.1「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠（含音频实验性选项）、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、清理旧版 / 其它工具残留、命令行模式 |
+| 安装器（附加，GUI v1.2.2「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠（含音频实验性选项、**145 W 功耗墙开机保持**）、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、清理旧版 / 其它工具残留、命令行模式；默认使用完整 TU116 VBIOS 覆盖 `585ecb87…` |
 | 检查与修复（附加） | `Check-And-Fix.cmd`：自动修复常见问题 + 桌面诊断报告（EFI 日志、驱动、WHEA/PCIe 事件、跑分、自动判读） |
 | 收集报告 / 救急恢复 / 清理旧版（附加） | 一键打包报告与日志；`Emergency-Restore.cmd` 不依赖 EFI / 驱动 / Python（WinRE 可用）；清理旧版（GUI「清理旧版」/ `Clean-Old.cmd` / `--clean-old`）卸载旧安装并备份清理其它 30HX 工具残留 |
-| 烤机 / 功耗 / 链路（附加） | `bench_gpu.py --stress N [--json]`；`power_mode.ps1 -Limit 125\|145`（注册 `CMP30HX-PowerLimit` 开机+45s 自动保持）；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |
+| 烤机 / 功耗 / 链路（附加） | `bench_gpu.py --stress N [--json]`；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |
+| 功耗墙 145 W 开机保持（附加） | `power_mode.ps1 -Limit 145` 立即 `nvidia-smi -pl 145` 并注册 SYSTEM 任务 `CMP30HX-PowerLimit`（开机 +45s 自动 `-Apply` 保持、失败重试到驱动就绪）；`-Status` / `-Restore` 查看与还原；卸载 / 救急恢复会删任务并还原原值 |
 
 ## 重要说明
 
 - 显示解锁端到端仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33 上完整实测；**七彩虹 30HX（`90.16.58.00.27`）的 VBIOS 补丁已用其实卡导出的原厂 ROM 验证**（布局相同，77 处编辑、0 warning，输出 hash 与实机生成的文件一致），但该机当时未接显示器 / EDID，DP 点亮与其它品牌 / 主板 / 驱动组合仍需自行验证。
 - EFI Gen3 的 Retrain 位轮询在本机 `retrain=false`，**实际链路训练由 Windows 任务完成**（约 7–9 秒）；RM 只报 Gen1/Gen2 的板子（X99）效果未实测；ReBAR 8 GiB 生效、Secure Boot 开启 + 自签、硬件编解码、DVI 均未实测。
+- VBIOS 完整覆盖 `585ecb87…`（显示表 + DP `before_lt` + PROG/P-State，与零售 ASUS GTX 1660 Super 一致）是**默认构建输出**，在测试机 2560×1440@179 Hz 短时实测基本不闪、无 TDR；零售 GTX 1660 Ti 的 `P-State[6]` 7 字节差异会导致 30HX Code 43，不要套用。需要保守回退时用 `--display-only` 生成只补显示表的 `8e958d28…`。145 W 功耗墙可在 GUI 高级选项勾选（`--power145` / `-PowerLimit145`，默认关=原厂 125 W；勾选后立即应用并注册 `CMP30HX-PowerLimit` 开机任务，取消勾选会还原 125 W）。
 - 不要同时混装其它 30HX 解锁工具（rommel v1.1、Asus v2.3、`CMP30HXmodtoGEN2` 等）；装过旧版或其它工具时，先点 GUI「清理旧版」（或运行 `Clean-Old.cmd`）清理残留再全新安装 / 重装；证据不足的结论已标为“可能”。
 
 完整使用说明、GUI / 命令表、Check-And-Fix、已知限制与排错：[`docs/USAGE.md`](docs/USAGE.md)

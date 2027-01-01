@@ -51,6 +51,11 @@ Do not self-sign the EFI (default).
 
 .PARAMETER NoEfiGen3
 Disable the default EFI Gen3 stage (GEN3.CFG=0; Gen3 then only via the Windows task).
+
+.PARAMETER PowerLimit145
+Opt IN to the 145 W power limit with boot persistence (power_mode.ps1 -Limit 145).
+.PARAMETER NoPowerLimit145
+Restore the stock 125 W limit and remove CMP30HX-PowerLimit.
 #>
 param(
     [string]$StockVbios = '',
@@ -61,7 +66,9 @@ param(
     [switch]$NoRebar,
     [switch]$SignEfi,
     [switch]$NoSignEfi,
-    [switch]$NoEfiGen3
+    [switch]$NoEfiGen3,
+    [switch]$PowerLimit145,
+    [switch]$NoPowerLimit145
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -81,6 +88,8 @@ if (-not $isAdmin) {
     if ($SignEfi) { $argList += '-SignEfi' }
     if ($NoSignEfi) { $argList += '-NoSignEfi' }
     if ($NoEfiGen3) { $argList += '-NoEfiGen3' }
+    if ($PowerLimit145) { $argList += '-PowerLimit145' }
+    if ($NoPowerLimit145) { $argList += '-NoPowerLimit145' }
     try {
         $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList -PassThru -Wait
         exit $p.ExitCode
@@ -170,6 +179,8 @@ try {
     if ($Rebar -and -not $NoRebar) { $builderArgs += '-Rebar' }
     if ($SignEfi -and -not $NoSignEfi) { $builderArgs += '-SignEfi' }
     if ($NoEfiGen3) { $builderArgs += '-NoEfiGen3' }
+    if ($PowerLimit145 -and -not $NoPowerLimit145) { $builderArgs += '-PowerLimit145' }
+    elseif ($NoPowerLimit145) { $builderArgs += '-NoPowerLimit145' }
     & powershell.exe @builderArgs 2>&1 |
         ForEach-Object { Write-Host $_ } |
         Tee-Object -FilePath $logFile

@@ -179,6 +179,7 @@ class MainForm : Form
     CheckBox chkAudio;
     CheckBox chkSign;
     CheckBox chkEfiGen3;
+    CheckBox chkPowerLimit;
     string repoDir;
     string vbios;
     string logFile;
@@ -193,10 +194,11 @@ class MainForm : Form
     bool startSign;
     bool startEfiGen3 = true;
     bool startPowerTweaks = true;
+    bool startPowerLimit145 = false;
     bool autoResumed;
     int exitCode = -1;
     const string ReleaseTag = "v1.0.8";
-    const string GuiVersion = "v1.2.1";
+    const string GuiVersion = "v1.2.2";
     StreamWriter logWriter;
     string opMode = "install";
 
@@ -216,6 +218,8 @@ class MainForm : Form
         //   --no-sign-efi       keep the EFI unsigned (default)
         //   --efi-gen3          EFI-stage Gen3 chain BOOTX64.EFI -> DISPLAY.EFI (default ON)
         //   --no-efi-gen3       disable the EFI Gen3 stage (Gen3 via Windows task only)
+        //   --power145          145 W power limit with boot persistence (default OFF, stock 125 W)
+        //   --no-power145       keep/restore stock 125 W (remove CMP30HX-PowerLimit)
         LoadPrefs();
         if (args != null)
         {
@@ -235,6 +239,8 @@ class MainForm : Form
                 else if (a == "--efi-gen3") startEfiGen3 = true;
                 else if (a == "--power-tweaks") startPowerTweaks = true;
                 else if (a == "--no-power-tweaks") startPowerTweaks = false;
+                else if (a == "--power145") startPowerLimit145 = true;
+                else if (a == "--no-power145") startPowerLimit145 = false;
                 else if (a == "--resume") autoResumed = true;
                 else if (File.Exists(a)) vbios = a;
             }
@@ -390,6 +396,15 @@ class MainForm : Form
         chkAudio.Checked = startAudio;
         advPanel.Controls.Add(chkAudio);
 
+        chkPowerLimit = new CheckBox();
+        chkPowerLimit.Text = "功耗墙：145 W 开机保持（原厂 125 W）";
+        chkPowerLimit.AutoSize = false;
+        chkPowerLimit.Size = new Size(400, 24);
+        chkPowerLimit.Location = new Point(14, 94);
+        chkPowerLimit.Font = new Font("Microsoft YaHei UI", 9f);
+        chkPowerLimit.Checked = startPowerLimit145;
+        advPanel.Controls.Add(chkPowerLimit);
+
         // ---- status card ----
         infoBox = new TextBox();
         infoBox.Multiline = true;
@@ -465,7 +480,7 @@ class MainForm : Form
             else if (autoResumed || vbios != null) StartFlow();
             else
             {
-                statusLabel.Text = "准备就绪：点“开始安装”，右上角“高级选项”可调整开核 / ReBAR / 自签 / EFI Gen3 / 省电。";
+                statusLabel.Text = "准备就绪：点“开始安装”，右上角“高级选项”可调整开核 / ReBAR / 自签 / EFI Gen3 / 省电 / 145 W 功耗墙。";
                 statusLabel.ForeColor = Color.FromArgb(0, 90, 0);
             }
         };
@@ -477,7 +492,8 @@ class MainForm : Form
         tip.SetToolTip(chkEfiGen3, "两级 EFI：BOOTX64.EFI（Gen3 阶段）→ DISPLAY.EFI（显示阶段）→ Windows");
         tip.SetToolTip(chkPower, "安装时关闭快速启动与 PCIe ASPM（原值保存，卸载时恢复）");
         tip.SetToolTip(chkAudio, "实验性：写入 EFI\\40HX\\AUDIO.CFG=1，由显示阶段 EFI 暴露隐藏的 HDA 音频功能并分配 BAR（30HX 未实机验证，部分板卡可能不支持）");
-        tip.SetToolTip(btnAdv, "展开/收起高级选项（开核 / ReBAR / 自签 / EFI Gen3 / 省电）");
+        tip.SetToolTip(chkPowerLimit, "145 W 功耗墙（原厂 125 W）：安装时立即应用并注册 SYSTEM 任务 CMP30HX-PowerLimit（开机 +45s 自动保持）；不勾选则恢复原厂 125 W；开核 + 145 W 发热/供电压力更大");
+        tip.SetToolTip(btnAdv, "展开/收起高级选项（开核 / ReBAR / 自签 / EFI Gen3 / 省电 / 145 W 功耗墙）");
         tip.SetToolTip(btnInstall, "开始安装（首次运行可能需要联网下载工具链）");
         tip.SetToolTip(btnRestore, "恢复原状：移除 EFI、任务、注册表 profile，并还原省电与功率设置");
         tip.SetToolTip(btnRefresh, "重新读取状态（status_summary.ps1 -Compact）");
@@ -551,6 +567,7 @@ class MainForm : Form
                 else if (k == "sign") startSign = b;
                 else if (k == "efigen3") startEfiGen3 = b;
                 else if (k == "power") startPowerTweaks = b;
+                else if (k == "power145") startPowerLimit145 = b;
             }
         }
         catch { }
@@ -571,6 +588,7 @@ class MainForm : Form
             sb.AppendLine("sign=" + (chkSign.Checked ? "1" : "0"));
             sb.AppendLine("efigen3=" + (chkEfiGen3.Checked ? "1" : "0"));
             sb.AppendLine("power=" + (chkPower.Checked ? "1" : "0"));
+            sb.AppendLine("power145=" + (chkPowerLimit.Checked ? "1" : "0"));
             File.WriteAllText(PrefsPath(), sb.ToString(), new UTF8Encoding(false));
         }
         catch { }
@@ -590,7 +608,7 @@ class MainForm : Form
             "要点：\r\n" +
             "• 个人测试用，可能有 bug，可能存在解锁失败、无法进系统等问题；使用前请准备好系统恢复工具（核显/第二显卡、Windows 安装盘或 WinRE/恢复 U 盘、VBIOS 备份、Emergency-Restore.cmd）。\r\n" +
             "• 不刷写 VBIOS / 熔丝、不改驱动文件；显示解锁需要修改版（魔改）驱动（建议 RainCandy 621.72，其它修改版也可以），官方原签驱动未跑通。\r\n" +
-            "• 开核 / ReBAR / 自签 EFI / EFI Gen3 阶段 / Gen3 稳定性收在“高级选项”里，默认使用推荐配置。\r\n" +
+            "• 开核 / ReBAR / 自签 EFI / EFI Gen3 阶段 / Gen3 稳定性 / 145 W 功耗墙收在“高级选项”里，默认使用推荐配置（功耗墙默认原厂 125 W）。\r\n" +
             "• 命令行：CMP30HX-Setup.exe --status | --self-test | --collect | --clean-old | --uninstall [--yes] | --resume\r\n" +
             "• 救急恢复：窗口“救急恢复”按钮，或根目录 Emergency-Restore.cmd（WinRE 可用）。\r\n" +
             "• 文档：README.md / README.en.md / docs/NOFLR.md / CHANGELOG.md\r\n\r\n" +
@@ -649,8 +667,8 @@ class MainForm : Form
             if (advShown)
             {
                 advPanel.Location = new Point(20, 116);
-                advPanel.Size = new Size(W - 40, 98);
-                y = 224;
+                advPanel.Size = new Size(W - 40, 128);
+                y = 254;
             }
         }
         infoBox.Location = new Point(20, y);
@@ -872,6 +890,7 @@ class MainForm : Form
         AppendLog("Secure Boot 自签 EFI: " + (chkSign.Checked ? "ON（装好后需把 CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)）" : "OFF（默认，EFI 未签名，Secure Boot 需关闭）"));
         AppendLog("EFI Gen3 阶段: " + (chkEfiGen3.Checked ? "ON（BOOTX64.EFI = Gen3 阶段 -> DISPLAY.EFI = 显示阶段 -> Windows）" : "OFF（只用 Windows 任务设 Gen3）"));
         AppendLog("Gen3 稳定性: " + (chkPower.Checked ? "ON（关闭快速启动 + PCIe ASPM；原值保存到 power-before-unlock.json，卸载时恢复）" : "OFF（不改快速启动 / PCIe ASPM）"));
+        AppendLog("功耗墙 145 W (开机保持): " + (chkPowerLimit.Checked ? "ON（安装时 nvidia-smi -pl 145 + SYSTEM 任务 CMP30HX-PowerLimit；原厂 125 W）" : "OFF（恢复/保持原厂 125 W）"));
         AppendLog("日志 : " + logFile);
         AppendLog("");
 
@@ -881,19 +900,20 @@ class MainForm : Form
         string signArg = chkSign.Checked ? " -SignEfi" : " -NoSignEfi";
         string efiGen3Arg = chkEfiGen3.Checked ? "" : " -NoEfiGen3";
         string powerArg = chkPower.Checked ? "" : " -NoPowerTweaks";
+        string powerLimitArg = chkPowerLimit.Checked ? " -PowerLimit145" : " -NoPowerLimit145";
         string extraArgs;
         if (autoDump)
         {
             // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
             // registers a one-shot AtLogon task that relaunches this exe with --resume.
             // Carry the 开核 choice over to the resumed run with --no-tpc.
-            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkAudio.Checked ? " --audio" : " --no-audio") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3") + (chkPower.Checked ? " --power-tweaks" : " --no-power-tweaks");
+            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkAudio.Checked ? " --audio" : " --no-audio") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3") + (chkPower.Checked ? " --power-tweaks" : " --no-power-tweaks") + (chkPowerLimit.Checked ? " --power145" : " --no-power145");
             extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") +
-                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + audioArg + signArg + efiGen3Arg + powerArg;
+                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + audioArg + signArg + efiGen3Arg + powerArg + powerLimitArg;
         }
         else
         {
-            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + audioArg + signArg + efiGen3Arg + powerArg;
+            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + audioArg + signArg + efiGen3Arg + powerArg + powerLimitArg;
         }
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" +
                        builder.Replace("'", "''") + "'" + extraArgs;

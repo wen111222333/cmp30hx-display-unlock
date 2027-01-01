@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.2.1 — display name "30HX 解锁工具")
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.2.2 — display name "30HX 解锁工具")
 
 `CMP30HX-Setup.exe` is the one-click installer for the CMP 30HX display
 unlock. It is built from `CMP30HXSetup.cs` + `app.manifest` with the built-in
@@ -57,8 +57,8 @@ an EXE built from the tagged source, or build it yourself with
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.2.1, simplified/restyled): window title and header title are
-**30HX 解锁工具** (subtitle "CMP 30HX 显示解锁 + PCIe Gen3 · 一键安装 / 恢复 · v1.2.1");
+Window layout (v1.2.2, simplified/restyled): window title and header title are
+**30HX 解锁工具** (subtitle "CMP 30HX 显示解锁 + PCIe Gen3 · 一键安装 / 恢复 · v1.2.2");
 a thin **progress bar** below the status line (marquee while reading status at
 startup / during restore and utility runs; determinate during install: build
 steps `=== n/6 ...` map to 22/34/46/58/70/82 %, VBIOS override 40 %, EFI built
@@ -171,12 +171,15 @@ only. CI (`.github/workflows/ci.yml`) rebuilds the GUI from source and also
 fails if a compiled `CMP30HX-Setup.exe` is ever committed.
 
 Change the version string in `CMP30HXSetup.cs` (`GuiVersion` / `ver.Text`, currently
-`v1.2.1`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title
-is `30HX 解锁工具`) and `CHANGELOG.md` when releasing. v1.2.1 has six checkboxes inside 高级选项:
+`v1.2.2`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title
+is `30HX 解锁工具`) and `CHANGELOG.md` when releasing. v1.2.2 has seven checkboxes inside 高级选项:
 开核, ReBAR, 音频 HDA (experimental, default OFF; `-Audio` / `-NoAudio` / `AUDIO.CFG=1`),
-开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
-(关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
-`-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
+Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
+(关快速启动 + ASPM, default ON), 功耗墙 145 W 开机保持 (default OFF; `--power145` / `--no-power145`,
+`-PowerLimit145` / `-NoPowerLimit145`; ticking applies 145 W + registers `CMP30HX-PowerLimit`,
+unticking restores the original 125 W and removes the task) and passes `-TpcUnlock`/`-NoTpcUnlock`,
+`-Rebar`/`-NoRebar`, `-Audio`/`-NoAudio`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`,
+`-PowerLimit145`/`-NoPowerLimit145`
 to `build_and_install.ps1`; the utility buttons call `status_summary.ps1`,
 `verify_display.ps1` + `bench_gpu.py`, `check_and_fix.ps1`, `set_pcie_gen.ps1`,
 `collect_reports.ps1`, `emergency_restore.ps1` and `clean_old_tools.ps1` from `scripts\` (or
@@ -236,3 +239,5 @@ and followed by a successful `build_and_install.ps1` reinstall; the new button
 click itself was not automated.
 
 v1.2.1 (2027-01-01): rebuilt with csc (50,688 bytes, per-build SHA-256) adding the experimental HDA audio checkbox (`--audio` / `--no-audio`, `-Audio` / `-NoAudio`, `\EFI\40HX\AUDIO.CFG`), while upstream cmpunlocker was moved to `01f0bf6e` (HDA audio step) and the 30HX patch gained `10DE:1AEB` / resource-assignment support; verified on ASUS 30HX + MSI H81M-E33 that Windows enumerates `High Definition Audio 控制器` (`10DE:1AEB`) OK and endpoint `P2710R-PRO (NVIDIA High Definition Audio)`; audible playback and other motherboards not yet confirmed. GUI button click for 音频 was not UI-automated.
+
+v1.2.2 (2027-01-02): adds the 145 W persistent power-limit checkbox (default OFF; passes `-PowerLimit145` / `-NoPowerLimit145` to `build_and_install.ps1`, which forwards to `install_display.ps1` -> `power_mode.ps1 -Limit 145` / `-Restore`), remembers `power145` in `gui-prefs.ini`, carries `--power145` / `--no-power145` through `--resume`, and defaults to the full TU116 VBIOS override `585ecb87…` (display tables + DP `before_lt` + PROG/P-State; `install_display.ps1` / `build_and_install.ps1` expected hash updated).

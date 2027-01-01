@@ -163,8 +163,13 @@ if ([Math]::Abs($curW - $Limit) -lt 0.5) {
     $code = $LASTEXITCODE
     $after = (& $smi --query-gpu=power.limit --format=csv,noheader 2>$null | Select-Object -First 1 | Out-String).Trim()
     $ErrorActionPreference = $prevEap
-    if ($code -ne 0) { Write-Host ("[!] 设置功率墙失败（nvidia-smi -pl $Limit exit=$code）"); exit $code }
-    Write-Host ("[+] 功率墙已设为 {0} W（当前: {1}）" -f $Limit, $after)
+    if ($code -ne 0) {
+        # Driver may not be ready before the first unlock reboot; the SYSTEM boot
+        # task (CMP30HX-PowerLimit, boot +45s, retry) will still apply it later.
+        Write-Host ("[!] 立即设置功率墙失败（nvidia-smi -pl $Limit exit=$code）；仍注册开机自动保持任务，重启后由任务重试")
+    } else {
+        Write-Host ("[+] 功率墙已设为 {0} W（当前: {1}）" -f $Limit, $after)
+    }
 }
 try {
     Register-PowerTask

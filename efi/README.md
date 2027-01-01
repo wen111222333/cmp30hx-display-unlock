@@ -184,12 +184,14 @@ section 2 and the build above. The earlier non-optional build was 544,256 bytes
 policy and accepts `fwsec_40hx_prod.bin` by size (0x9df0) instead of a single
 pinned SHA-256, so a different 30HX VBIOS may supply its own TU116 FWSEC.
 `make_payload.py` reproduces the pinned payload `46d7e34c…` and
-`vbios/build_30hx_display_vbios.py` produces `8e958d28…` (display tables
-only) from the 90.16.58.00.21 stock Option ROM; earlier builds also patched
-the DP before_lt script / PROG / P-State clock entries (`585ecb87…`), which
-appeared to make 120/144 Hz flicker (single-card A/B, not isolated, possibly
-not rigorously tested). The builder is structure-driven and also accepts
-other 30HX VBIOS with the same layout (not individually tested).
+`vbios/build_30hx_display_vbios.py` produces `585ecb87…` by default (full
+TU116 tables: display tables + DP `before_lt` + PROG/P-State, matching a retail
+ASUS GTX 1660 Super; tested stable in a short 2560×1440@179 Hz run) from the
+90.16.58.00.21 stock Option ROM. `--display-only` produces the conservative
+`8e958d28…` (display tables only). The builder is structure-driven and also
+accepts other 30HX VBIOS with the same layout (not individually tested); do
+not mix the retail GTX 1660 Ti P-State[6] (7-byte difference) — it caused
+Code 43 on the 30HX.
 
 ## 4. Expected log sequence (ESP `\EFI\40HX\LOGS\L*.LOG`)
 

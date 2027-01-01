@@ -35,7 +35,7 @@ GUI 工具按钮行的 **清理旧版**、根目录 `Clean-Old.cmd`、`CMP30HX-S
 - 与“恢复原状（卸载）”的区别：`恢复原状` / `救急恢复` 只处理本工具自己的安装；**清理旧版** 还会处理其它 30HX 解锁工具的残留（旧版单阶段 EFI、rommel、Gen2 AIO 等），适合装过其它工具、从旧版升级或重装前使用
 - 清理后需要重新安装（`CMP30HX-Setup.exe` → 开始安装）并重启
 
-## 2. 安装与恢复（GUI「30HX 解锁工具」v1.2.1）
+## 2. 安装与恢复（GUI「30HX 解锁工具」v1.2.2）
 
 `CMP30HX-Setup.exe`（Release zip 根目录，显示名 **30HX 解锁工具**；仓库不提交二进制，可用 `tools\oneclick\build.ps1` 从源码构建）：
 
@@ -50,6 +50,7 @@ GUI 工具按钮行的 **清理旧版**、根目录 `Clean-Old.cmd`、`CMP30HX-S
   - **Secure Boot：自签 EFI（高级）** — 默认关；生成 / 复用自签代码签名证书 `CN=CMP30HX-EFI-SelfSign`，签 `BOOTX64.EFI` + `DISPLAY.EFI`，导出 `CMP30HX-SB.cer`；仍需手动进 BIOS → Key Management → Authorized Signatures (db) → Append 追加证书；不自动改 BIOS。
   - **EFI Gen3 阶段（推荐）** — 默认开；`GEN3.CFG=1`：`BOOTX64.EFI`（Gen3 阶段）→ `DISPLAY.EFI`（显示阶段）→ Windows；取消勾选写 `=0`，退回单 EFI（Gen3 只靠 Windows 任务）。
   - **Gen3 稳定性：关快速启动 + ASPM** — 默认开；安装时 `HiberbootEnabled=0`、PCIe ASPM AC/DC=0，原值首次保存到 `power-before-unlock.json`，卸载或 `-NoPowerTweaks` 时恢复。
+  - **功耗墙：145 W 开机保持（原厂 125 W）** — 默认关；勾选时安装器调用 `power_mode.ps1 -Limit 145`（立即 `nvidia-smi -pl 145` 并注册 SYSTEM 任务 `CMP30HX-PowerLimit`，开机 +45s 自动 `-Apply` 保持、失败重试）；不勾选时恢复原厂 125 W 并移除该任务（`-NoPowerLimit145`）；命令行对应 `--power145` / `--no-power145` 或 `-PowerLimit145` / `-NoPowerLimit145`。开核 + 145 W 时发热/供电压力更大。
   - **音频：DP/HDMI 声音（实验性）** — 默认关；写 `\EFI\40HX\AUDIO.CFG=1`，显示阶段 EFI 暴露隐藏 HDA 功能（30HX `10DE:1AEB`）并分配 BAR0。已在 ASUS 30HX + MSI H81M-E33 上实测：HDA 控制器 / `NVIDIA High Definition Audio` / `P2710R-PRO (NVIDIA High Definition Audio)` 输出端点正常；**实际播放出声与其他主板未确认**（大体会受根端口窗口布局影响，失败只影响音频；日志在 ESP `\EFI\40HX\HDAEXP.TXT`，常见 `VISIBLE_NO_ROOM` / `VISIBLE_RESOURCE_SKIPPED`）。
   - 选择会记住在 `C:\ProgramData\cmp-display\gui-prefs.ini`（命令行参数可覆盖本次）。
 - **打开安装器后不会自动开始安装**（除了 `--uninstall`、`--resume`、拖入 `.rom` 等脚本化场景）。
@@ -68,11 +69,11 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 检查与修复（推荐） | 双击 `Check-And-Fix.cmd`（自动修复 → 桌面两份报告） |
 | 救急恢复（WinRE 可用） | 双击 `Emergency-Restore.cmd` 或 GUI“救急恢复” |
 | GUI 命令行模式 | `CMP30HX-Setup.exe --status` / `--self-test` / `--collect`（不开窗，需要管理员） |
-| 开关选项 | `--tpc` / `--no-tpc`、`--rebar` / `--no-rebar`、`--sign-efi` / `--no-sign-efi`、`--efi-gen3` / `--no-efi-gen3`、`--power-tweaks` / `--no-power-tweaks`、`--resume` |
+| 开关选项 | `--tpc` / `--no-tpc`、`--rebar` / `--no-rebar`、`--audio` / `--no-audio`、`--sign-efi` / `--no-sign-efi`、`--efi-gen3` / `--no-efi-gen3`、`--power-tweaks` / `--no-power-tweaks`、`--power145` / `--no-power145`、`--resume` |
 | 卸载 | GUI“恢复原状（卸载）”或 `CMP30HX-Setup.exe --uninstall [--yes]`（或 `scripts\uninstall_display.ps1`） |
 | 清理旧版 / 其它工具残留 | GUI“清理旧版”、`Clean-Old.cmd` 或 `CMP30HX-Setup.exe --clean-old`（或 `scripts\clean_old_tools.ps1`） |
 | 自检 / 跑分 / 烤机 | `verify_display.ps1`；`python scripts\bench_gpu.py`；`python scripts\bench_gpu.py --stress 60 [--json]` |
-| 功耗 / 频率 | `scripts\power_mode.ps1 -Limit 125\|145`（同时保存 `TargetLimitW` 并注册 SYSTEM 任务 `CMP30HX-PowerLimit`，开机+45s 自动 `-Apply` 保持，失败重试到驱动就绪）/ `-Status` / `-Restore`（删任务并还原原值）；`scripts\performance_mode.ps1`（锁频 1500–2100） |
+| 功耗 / 频率 | **145 W 功耗墙开机保持**：GUI 高级选项勾选（或 `scripts\power_mode.ps1 -Limit 145` / 安装器 `-PowerLimit145`）立即 `nvidia-smi -pl 145` 并注册 SYSTEM 任务 `CMP30HX-PowerLimit`（同时保存 `TargetLimitW`；开机+45s 自动 `-Apply` 保持，失败重试到驱动就绪）；`-Limit 125` 或 GUI 取消勾选（`-NoPowerLimit145`）可调回原厂 125 W；`-Status` 查看当前/目标/任务状态，`-Restore` 删任务并还原原值；**VBIOS 覆盖默认输出完整 TU116 表 `585ecb87…`（可用 `--display-only` 退回 `8e958d28…`）**；`scripts\performance_mode.ps1`（锁频 1500–2100） |
 | 切 PCIe 目标 | `scripts\set_pcie_gen.ps1 -Gen 2` / `-Gen 3`（Gen3 → Gen2 需重启生效） |
 | 收集报告 | GUI“收集报告”或 `scripts\collect_reports.ps1`（桌面 `CMP30HX-报告包-*.zip`） |
 | 发布包校验 | `Verify-Release.cmd`（对照 `SHA256SUMS.txt`） |
