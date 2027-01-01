@@ -176,6 +176,7 @@ class MainForm : Form
     Button btnAbout;
     Button btnUpdate;
     CheckBox chkRebar;
+    CheckBox chkAudio;
     CheckBox chkSign;
     CheckBox chkEfiGen3;
     string repoDir;
@@ -188,13 +189,14 @@ class MainForm : Form
     bool skipConfirm;
     bool startTpc;
     bool startRebar;
+    bool startAudio;
     bool startSign;
     bool startEfiGen3 = true;
     bool startPowerTweaks = true;
     bool autoResumed;
     int exitCode = -1;
     const string ReleaseTag = "v1.0.8";
-    const string GuiVersion = "v1.2.0";
+    const string GuiVersion = "v1.2.1";
     StreamWriter logWriter;
     string opMode = "install";
 
@@ -225,6 +227,8 @@ class MainForm : Form
                 else if (a == "--tpc") startTpc = true;
                 else if (a == "--no-rebar") startRebar = false;
                 else if (a == "--rebar") startRebar = true;
+                else if (a == "--no-audio") startAudio = false;
+                else if (a == "--audio") startAudio = true;
                 else if (a == "--no-sign-efi") startSign = false;
                 else if (a == "--sign-efi") startSign = true;
                 else if (a == "--no-efi-gen3") startEfiGen3 = false;
@@ -377,6 +381,15 @@ class MainForm : Form
         chkPower.Checked = startPowerTweaks;
         advPanel.Controls.Add(chkPower);
 
+        chkAudio = new CheckBox();
+        chkAudio.Text = "音频：DP/HDMI 声音（实验性）";
+        chkAudio.AutoSize = false;
+        chkAudio.Size = new Size(400, 24);
+        chkAudio.Location = new Point(326, 66);
+        chkAudio.Font = new Font("Microsoft YaHei UI", 9f);
+        chkAudio.Checked = startAudio;
+        advPanel.Controls.Add(chkAudio);
+
         // ---- status card ----
         infoBox = new TextBox();
         infoBox.Multiline = true;
@@ -463,6 +476,7 @@ class MainForm : Form
         tip.SetToolTip(chkSign, "自签 Secure Boot EFI：装好后需把 CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)");
         tip.SetToolTip(chkEfiGen3, "两级 EFI：BOOTX64.EFI（Gen3 阶段）→ DISPLAY.EFI（显示阶段）→ Windows");
         tip.SetToolTip(chkPower, "安装时关闭快速启动与 PCIe ASPM（原值保存，卸载时恢复）");
+        tip.SetToolTip(chkAudio, "实验性：写入 EFI\\40HX\\AUDIO.CFG=1，由显示阶段 EFI 暴露隐藏的 HDA 音频功能并分配 BAR（30HX 未实机验证，部分板卡可能不支持）");
         tip.SetToolTip(btnAdv, "展开/收起高级选项（开核 / ReBAR / 自签 / EFI Gen3 / 省电）");
         tip.SetToolTip(btnInstall, "开始安装（首次运行可能需要联网下载工具链）");
         tip.SetToolTip(btnRestore, "恢复原状：移除 EFI、任务、注册表 profile，并还原省电与功率设置");
@@ -533,6 +547,7 @@ class MainForm : Form
                 if (k == "adv") advShown = b;
                 else if (k == "tpc") startTpc = b;
                 else if (k == "rebar") startRebar = b;
+                else if (k == "audio") startAudio = b;
                 else if (k == "sign") startSign = b;
                 else if (k == "efigen3") startEfiGen3 = b;
                 else if (k == "power") startPowerTweaks = b;
@@ -552,6 +567,7 @@ class MainForm : Form
             sb.AppendLine("adv=" + (advShown ? "1" : "0"));
             sb.AppendLine("tpc=" + (chkTpc.Checked ? "1" : "0"));
             sb.AppendLine("rebar=" + (chkRebar.Checked ? "1" : "0"));
+            sb.AppendLine("audio=" + (chkAudio.Checked ? "1" : "0"));
             sb.AppendLine("sign=" + (chkSign.Checked ? "1" : "0"));
             sb.AppendLine("efigen3=" + (chkEfiGen3.Checked ? "1" : "0"));
             sb.AppendLine("power=" + (chkPower.Checked ? "1" : "0"));
@@ -852,6 +868,7 @@ class MainForm : Form
         }
         AppendLog("开核 (TPC/SM): " + (chkTpc.Checked ? "ON（解锁非缺陷 TPC）" : "OFF（默认，保持原厂熔丝配置）"));
         AppendLog("ReBAR 8 GiB (实验性): " + (chkRebar.Checked ? "ON（需要 BIOS Above 4G Decoding + 8 GiB 对齐 MMIO）" : "OFF（默认）"));
+        AppendLog("HDA 音频 (实验性): " + (chkAudio.Checked ? "ON（EFI\\40HX\\AUDIO.CFG=1，暴露隐藏 HDA 音频功能；30HX 未实机验证）" : "OFF（默认）"));
         AppendLog("Secure Boot 自签 EFI: " + (chkSign.Checked ? "ON（装好后需把 CMP30HX-SB.cer 加入 BIOS Authorized Signatures (db)）" : "OFF（默认，EFI 未签名，Secure Boot 需关闭）"));
         AppendLog("EFI Gen3 阶段: " + (chkEfiGen3.Checked ? "ON（BOOTX64.EFI = Gen3 阶段 -> DISPLAY.EFI = 显示阶段 -> Windows）" : "OFF（只用 Windows 任务设 Gen3）"));
         AppendLog("Gen3 稳定性: " + (chkPower.Checked ? "ON（关闭快速启动 + PCIe ASPM；原值保存到 power-before-unlock.json，卸载时恢复）" : "OFF（不改快速启动 / PCIe ASPM）"));
@@ -860,6 +877,7 @@ class MainForm : Form
 
         string tpcArg = chkTpc.Checked ? " -TpcUnlock" : " -NoTpcUnlock";
         string rebarArg = chkRebar.Checked ? " -Rebar" : " -NoRebar";
+        string audioArg = chkAudio.Checked ? " -Audio" : " -NoAudio";
         string signArg = chkSign.Checked ? " -SignEfi" : " -NoSignEfi";
         string efiGen3Arg = chkEfiGen3.Checked ? "" : " -NoEfiGen3";
         string powerArg = chkPower.Checked ? "" : " -NoPowerTweaks";
@@ -869,13 +887,13 @@ class MainForm : Form
             // One-shot dump: the script builds VBIOSDUMP.EFI, arms BootNext and
             // registers a one-shot AtLogon task that relaunches this exe with --resume.
             // Carry the 开核 choice over to the resumed run with --no-tpc.
-            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3") + (chkPower.Checked ? " --power-tweaks" : " --no-power-tweaks");
+            string resumeArgs = "--resume" + (chkTpc.Checked ? " --tpc" : " --no-tpc") + (chkRebar.Checked ? " --rebar" : " --no-rebar") + (chkAudio.Checked ? " --audio" : " --no-audio") + (chkSign.Checked ? " --sign-efi" : " --no-sign-efi") + (chkEfiGen3.Checked ? " --efi-gen3" : " --no-efi-gen3") + (chkPower.Checked ? " --power-tweaks" : " --no-power-tweaks");
             extraArgs = " -AutoDump -ResumeExe '" + Application.ExecutablePath.Replace("'", "''") +
-                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + signArg + efiGen3Arg + powerArg;
+                        "' -ResumeArgs '" + resumeArgs + "'" + tpcArg + rebarArg + audioArg + signArg + efiGen3Arg + powerArg;
         }
         else
         {
-            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + signArg + efiGen3Arg + powerArg;
+            extraArgs = " -StockVbios '" + vbios.Replace("'", "''") + "'" + tpcArg + rebarArg + audioArg + signArg + efiGen3Arg + powerArg;
         }
         string psCmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; & '" +
                        builder.Replace("'", "''") + "'" + extraArgs;

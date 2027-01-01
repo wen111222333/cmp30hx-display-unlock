@@ -40,12 +40,12 @@ Compared with the 40HX (TU106) scheme (the underlying EFI, Booter/TX assets and 
 - **Approach: two-stage EFI to keep both Gen3 and the NOFLR display** — the Gen3 stage needs a post-Gen3 FLR for cleanup, while the display unlock must not FLR; so `BOOTX64.EFI` (Gen3 stage) → `DISPLAY.EFI` (NOFLR display stage, re-applying TLS while the gates are still open) → Windows. The 4-gate payload has the same layout as community tools (SHA-256 `56e5addb…`).
 - **Tooling**: the structure-driven VBIOS patcher (core); the one-click GUI installer, Check-And-Fix / Emergency-Restore / clean-old / stress / power / link switching / boot health are **additional tools** that make the ideas above rollback-able and diagnosable.
 
-## Additional tool: CMP30HX-Setup.exe (GUI "30HX 解锁工具" v1.2.0)
+## Additional tool: CMP30HX-Setup.exe (GUI "30HX 解锁工具" v1.2.1)
 
 `CMP30HX-Setup.exe` is an **additional one-click install / management tool** (the core unlock code is still the EFI patch and the VBIOS override generator above). It wraps the core code and helper scripts in a GUI. **The repository does not commit the compiled EXE**: build it from source with `tools\oneclick\build.ps1`, or use the `CMP30HX-Setup.exe` in the Release zip (built from the tagged source; version constants `GuiVersion` / `ReleaseTag` live in `tools/oneclick/CMP30HXSetup.cs`):
 
 - Install / restore: captures the card's own VBIOS automatically or uses a given `.rom`, builds the override and EFI, writes them to the ESP and registry; **开始安装** / **恢复原状（卸载）**
-- Status card, progress bar, **高级选项 ▾** (TPC off / ReBAR off / Secure Boot self-sign off / EFI Gen3 on / Gen3 stability on by default)
+- Status card, progress bar, **高级选项 ▾** (TPC off / ReBAR off / **audio (experimental) off** / Secure Boot self-sign off / EFI Gen3 on / Gen3 stability on by default)
 - Utility row: refresh status / benchmark & self-test / Check-And-Fix (`Check-And-Fix.cmd`) / collect reports / emergency restore (`Emergency-Restore.cmd`, works from WinRE) / **清理旧版** (`Clean-Old.cmd`, uninstalls the old install and backs up + removes leftovers of rommel / `CMP30HXUnlocker` / Gen2 AIO ...) / switch Gen3 / switch Gen2
 - About / check updates, tooltips, remembered choices (`gui-prefs.ini`), auto-open log on failure, CLI `--status` / `--self-test` / `--collect` / `--clean-old`
 
@@ -73,9 +73,10 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Gen3 stability | Fast Startup + PCIe ASPM disabled by default (originals saved, restored on uninstall); one health line per boot in `work\boot-health.log` |
 | TPC/SM unlock (opt-in, default OFF) | tick the box or pass `-TpcUnlock` to unlock 22 → 24 SM |
 | ReBAR 8 GiB (opt-in, default OFF, experimental) | needs BIOS Above 4G Decoding + free 8 GiB MMIO window, otherwise EFI skips it; not verified to activate on the test board |
+| Audio: DP/HDMI sound (experimental, default OFF) | upstream HDA unlock step (writes `\EFI\40HX\AUDIO.CFG=1`); on ASUS 30HX + H81M-E33 the HDA controller `10DE:1AEB`, `NVIDIA High Definition Audio` and the `P2710R-PRO (NVIDIA High Definition Audio)` endpoint enumerated OK; actual audible playback and other motherboards are not confirmed (failures affect audio only; see `HDAEXP.TXT`) |
 | Video engines | EFI fuse stage clears NVDEC / NVENC / VIDEO disable shadows (userspace DLL check only, no hardware codec test) |
 | Secure Boot self-sign (opt-in, advanced) | signs the ESP EFI and exports `CMP30HX-SB.cer`; you must append it to BIOS Authorized Signatures (db) yourself |
-| Installer (additional, GUI v1.2.0 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options, About / Check updates, tooltips, remembers choices, auto-opens the log on failure, clean old versions / other tool leftovers, CLI modes |
+| Installer (additional, GUI v1.2.1 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options (incl. experimental audio), About / Check updates, tooltips, remembers choices, auto-opens the log on failure, clean old versions / other tool leftovers, CLI modes |
 | Check-And-Fix (additional) | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
 | Collect reports / emergency restore / clean old (additional) | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE); 清理旧版 (GUI button / `Clean-Old.cmd` / `--clean-old`) uninstalls the old install and backs up + removes leftovers of other 30HX tools |
 | Stress / power / link (additional) | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |

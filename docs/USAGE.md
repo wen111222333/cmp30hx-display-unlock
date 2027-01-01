@@ -35,7 +35,7 @@ GUI 工具按钮行的 **清理旧版**、根目录 `Clean-Old.cmd`、`CMP30HX-S
 - 与“恢复原状（卸载）”的区别：`恢复原状` / `救急恢复` 只处理本工具自己的安装；**清理旧版** 还会处理其它 30HX 解锁工具的残留（旧版单阶段 EFI、rommel、Gen2 AIO 等），适合装过其它工具、从旧版升级或重装前使用
 - 清理后需要重新安装（`CMP30HX-Setup.exe` → 开始安装）并重启
 
-## 2. 安装与恢复（GUI「30HX 解锁工具」v1.2.0）
+## 2. 安装与恢复（GUI「30HX 解锁工具」v1.2.1）
 
 `CMP30HX-Setup.exe`（Release zip 根目录，显示名 **30HX 解锁工具**；仓库不提交二进制，可用 `tools\oneclick\build.ps1` 从源码构建）：
 
@@ -50,6 +50,7 @@ GUI 工具按钮行的 **清理旧版**、根目录 `Clean-Old.cmd`、`CMP30HX-S
   - **Secure Boot：自签 EFI（高级）** — 默认关；生成 / 复用自签代码签名证书 `CN=CMP30HX-EFI-SelfSign`，签 `BOOTX64.EFI` + `DISPLAY.EFI`，导出 `CMP30HX-SB.cer`；仍需手动进 BIOS → Key Management → Authorized Signatures (db) → Append 追加证书；不自动改 BIOS。
   - **EFI Gen3 阶段（推荐）** — 默认开；`GEN3.CFG=1`：`BOOTX64.EFI`（Gen3 阶段）→ `DISPLAY.EFI`（显示阶段）→ Windows；取消勾选写 `=0`，退回单 EFI（Gen3 只靠 Windows 任务）。
   - **Gen3 稳定性：关快速启动 + ASPM** — 默认开；安装时 `HiberbootEnabled=0`、PCIe ASPM AC/DC=0，原值首次保存到 `power-before-unlock.json`，卸载或 `-NoPowerTweaks` 时恢复。
+  - **音频：DP/HDMI 声音（实验性）** — 默认关；写 `\EFI\40HX\AUDIO.CFG=1`，显示阶段 EFI 暴露隐藏 HDA 功能（30HX `10DE:1AEB`）并分配 BAR0。已在 ASUS 30HX + MSI H81M-E33 上实测：HDA 控制器 / `NVIDIA High Definition Audio` / `P2710R-PRO (NVIDIA High Definition Audio)` 输出端点正常；**实际播放出声与其他主板未确认**（大体会受根端口窗口布局影响，失败只影响音频；日志在 ESP `\EFI\40HX\HDAEXP.TXT`，常见 `VISIBLE_NO_ROOM` / `VISIBLE_RESOURCE_SKIPPED`）。
   - 选择会记住在 `C:\ProgramData\cmp-display\gui-prefs.ini`（命令行参数可覆盖本次）。
 - **打开安装器后不会自动开始安装**（除了 `--uninstall`、`--resume`、拖入 `.rom` 等脚本化场景）。
 
@@ -76,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 收集报告 | GUI“收集报告”或 `scripts\collect_reports.ps1`（桌面 `CMP30HX-报告包-*.zip`） |
 | 发布包校验 | `Verify-Release.cmd`（对照 `SHA256SUMS.txt`） |
 | 核对驱动签名 | `scripts\status_summary.ps1` 的“驱动签名”行（`nvlddmkm.sys` 签名者） |
-| 命令行安装 | `scripts\build_and_install.ps1 -StockVbios <你的.rom>` 或 `-AutoDump`；可选 `-TpcUnlock`、`-Rebar`、`-SignEfi`、`-NoEfiGen3`、`-NoPowerTweaks` |
+| 命令行安装 | `scripts\build_and_install.ps1 -StockVbios <你的.rom>` 或 `-AutoDump`；可选 `-TpcUnlock`、`-Rebar`、`-Audio`（实验性 HDA 音频）、`-SignEfi`、`-NoEfiGen3`、`-NoPowerTweaks` |
 | 完整参数 | [`scripts/README.md`](../scripts/README.md) |
 
 ## 4. Check-And-Fix（合一）
@@ -88,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 检查项 | 自动处理 |
 |---|---|
 | 残留 ESP 盘符（`Q:/R:/S:/T:/W:/V:/U:` 指向 EFI 分区） | 释放 |
-| `\EFI\40HX\TPC.CFG` / `REBAR.CFG` / `GEN3.CFG` 缺失或不对 | 写回默认值（`TPC=0`、`REBAR=0`、有 `DISPLAY.EFI` 时 `GEN3=1`，旧单 EFI 写 `0`）；已显式 `REBAR.CFG=1` 保留 |
+| `\EFI\40HX\TPC.CFG` / `REBAR.CFG` / `AUDIO.CFG` / `GEN3.CFG` 缺失或不对 | 写回默认值（`TPC=0`、`REBAR=0`、`AUDIO=0`、有 `DISPLAY.EFI` 时 `GEN3=1`，旧单 EFI 写 `0`）；已显式 `REBAR.CFG=1` / `AUDIO.CFG=1` 保留 |
 | `GEN3.CFG=1` 但缺 `\EFI\30HX\DISPLAY.EFI` | 从 `BOOTX64.EFI` 复制补齐 |
 | GPU 显示 profile 17 个注册表键 | 补齐 / 纠正 |
 | `RMPcieLinkSpeed=0x80000009`（旧 Gen2 方案 / 越南 Gen2 锁速） | 提示并纠正为 `5` |
@@ -144,6 +145,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 ## 7. 注意与已知限制
 
 - **个人测试用，可能有 bug，可能存在解锁失败、无法进系统等问题；使用前请准备好系统恢复工具（核显 / 第二显卡、Windows 安装盘或 WinRE / 恢复 U 盘、VBIOS 备份与 `Emergency-Restore.cmd`）。**
+- **HDA 音频（实验性，默认关）**：仅在 ASUS 30HX + MSI H81M-E33 上验证到 HDA 控制器与 NVIDIA High Definition Audio 输出端点出现，实际播放声音与其他主板未确认；失败只影响音频，不生效时可重装取消勾选（写 `AUDIO.CFG=0`）或删该文件。
 
 - 显示解锁端到端仅在 **ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33** 上完整实测；其它品牌 / 板型 / 驱动 / VBIOS 需自行验证。
 - **七彩虹 30HX（`90.16.58.00.27`）** 的 VBIOS 覆盖已用其实卡原厂 ROM 验证（同一布局、77 处编辑、0 warning，输出 hash 与实机生成一致）；该机当时未接显示器/EDID，DP 点亮待确认。其它 30HX VBIOS 按结构自动适配、**未逐一实测**；缺锚点会提示 `needs a dedicated adapter`，可先跑 `--diagnose` 提供输出 / `.rom` 适配（详见第 1b 节）。

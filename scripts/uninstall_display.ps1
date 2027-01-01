@@ -173,6 +173,11 @@ if (Test-Path -LiteralPath $gen3Cfg) {
     Remove-Item -LiteralPath $gen3Cfg -Force
     Write-Host "[+] removed $gen3Cfg"
 }
+$audioCfg = "$EspDrive\EFI\40HX\AUDIO.CFG"
+if (Test-Path -LiteralPath $audioCfg) {
+    Remove-Item -LiteralPath $audioCfg -Force
+    Write-Host "[+] removed $audioCfg"
+}
 
 Write-Host ''
 Write-Host 'Uninstall complete. Reboot to return to the previous GPU state.'

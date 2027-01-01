@@ -103,7 +103,7 @@ if ($letter) {
         if ((Test-Path -LiteralPath $efiDir) -and -not (Get-ChildItem -LiteralPath $efiDir -Force -ErrorAction SilentlyContinue)) {
             Remove-Item -LiteralPath $efiDir -Force -ErrorAction SilentlyContinue
         }
-        foreach ($f in 'TPC.CFG', 'REBAR.CFG', 'GEN3.CFG') {
+        foreach ($f in 'TPC.CFG', 'REBAR.CFG', 'GEN3.CFG', 'AUDIO.CFG') {
             $p = "${letter}:\EFI\40HX\$f"
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; Say "[+] 已删除 $p" }
         }

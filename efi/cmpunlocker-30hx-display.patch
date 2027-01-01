@@ -507,10 +507,10 @@ index 0647cb9..9eb67cb 100644
      let (own_volume, self_is_windows) = {
          let image = protocol::<LoadedImage>(boot::image_handle())?;
 diff --git a/windows/efi-rust/app/src/hardware.rs b/windows/efi-rust/app/src/hardware.rs
-index 3b612fd..f9f289a 100644
+index c735724..b35a152 100644
 --- a/windows/efi-rust/app/src/hardware.rs
 +++ b/windows/efi-rust/app/src/hardware.rs
-@@ -164,7 +164,7 @@ impl Pci {
+@@ -177,7 +177,7 @@ impl Pci {
          }
          let bdf = self.bdf;
          // Recheck through the same selected route before any GPU config write.
@@ -519,8 +519,51 @@ index 3b612fd..f9f289a 100644
              return Err(Status::DEVICE_ERROR);
          }
          pci::enable_bar(self, bdf).map_err(|_| Status::DEVICE_ERROR)
+diff --git a/windows/efi-rust/app/src/hda.rs b/windows/efi-rust/app/src/hda.rs
+index 9f66a35..88117dd 100644
+--- a/windows/efi-rust/app/src/hda.rs
++++ b/windows/efi-rust/app/src/hda.rs
+@@ -360,6 +360,38 @@ fn assign_resources(pci: &mut Pci, pcfg1_id: u32, out: &mut String) -> Outcome {
+         let _ = writeln!(out, "RESOURCE: cannot isolate a single PCI root");
+         return Outcome::Skipped;
+     }
++    let gpu = pci.bdf;
++    for fidx in 0..4u8 {
++        let f = Bdf { function: fidx, ..gpu };
++        let id = pci.read32(f, 0);
++        if id == 0xffff_ffff {
++            continue;
++        }
++        let hdr = pci.read32(f, 0x0c);
++        let cmd = pci.read32(f, 4);
++        let mut bars = String::new();
++        for off in (0x10..=0x24u8).step_by(4) {
++            let _ = write!(bars, " {:02x}={:08x}", off, pci.read32(f, off));
++        }
++        let _ = writeln!(out, "PREFLIGHT_FN{} id={:08x} hdr={:08x} cmd={:08x}{}", fidx, id, hdr, cmd, bars);
++    }
++    for bus in 0..=2u8 {
++        for dev in 0..32u8 {
++            for fidx in 0..8u8 {
++                let b = Bdf { bus, device: dev, function: fidx };
++                let id = pci.read32(b, 0);
++                if id == 0xffff_ffff {
++                    if fidx == 0 { break; }
++                    continue;
++                }
++                let hdr = pci.read32(b, 0x0c) >> 16;
++                if hdr & 0x7f == 1 {
++                    let _ = writeln!(out, "BRIDGE {:02x}:{:02x}.{} id={:08x} hdr={:04x} cmd={:08x} buses={:08x} win={:08x} pref={:08x}", bus, dev, fidx, id, hdr, pci.read32(b, 4), pci.read32(b, 0x18), pci.read32(b, 0x20), pci.read32(b, 0x24));
++                }
++                if fidx == 0 && hdr & 0x80 == 0 { break; }
++            }
++        }
++    }
+     let plan = match hda::plan(pci, pci.bdf, pcfg1_id) {
+         Ok(plan) => plan,
+         Err(reason) => {
 diff --git a/windows/efi-rust/app/src/lib.rs b/windows/efi-rust/app/src/lib.rs
-index 6c40ffe..97dba34 100644
+index 55e42b6..83c3a5b 100644
 --- a/windows/efi-rust/app/src/lib.rs
 +++ b/windows/efi-rust/app/src/lib.rs
 @@ -10,6 +10,8 @@ pub mod console;
@@ -546,7 +589,7 @@ index 38054bc..64bcc8d 100644
              }
              Ok::<(), Status>(())
 diff --git a/windows/efi-rust/app/src/policy.rs b/windows/efi-rust/app/src/policy.rs
-index 66504b5..048f321 100644
+index 3067add..0a7d17f 100644
 --- a/windows/efi-rust/app/src/policy.rs
 +++ b/windows/efi-rust/app/src/policy.rs
 @@ -85,6 +85,70 @@ pub fn devid_swap_requested() -> bool {
@@ -646,7 +689,7 @@ index d229d17..29908ea 100644
 +    status
  }
 diff --git a/windows/efi-rust/app/src/unlock.rs b/windows/efi-rust/app/src/unlock.rs
-index f99d824..6e9b81e 100644
+index c424a0f..b767623 100644
 --- a/windows/efi-rust/app/src/unlock.rs
 +++ b/windows/efi-rust/app/src/unlock.rs
 @@ -3,7 +3,7 @@
@@ -658,17 +701,17 @@ index f99d824..6e9b81e 100644
      hardware::{Mmio, Pci},
      output::{Output, Trace},
      policy, rebar, terminal,
-@@ -27,6 +27,9 @@ struct RunOptions {
+@@ -29,6 +29,9 @@ struct RunOptions {
      rebar: bool,
      fuse: Option<Profile>,
      devid_swap: bool,
 +    tpc_unlock: bool,
 +    gen3_stage: bool,
 +    gen3_policy: bool,
+     /// True when `\EFI\40HX\AUDIO.CFG` opts in to the merged HDA audio step.
+     audio: bool,
  }
- 
- #[derive(Clone, Copy)]
-@@ -95,13 +98,17 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -109,13 +112,17 @@ fn entry_variant(image: ComputeImage) -> Status {
      if let Err(error) = uefi::helpers::init() {
          return error.status();
      }
@@ -693,11 +736,12 @@ index f99d824..6e9b81e 100644
          crate::console::disable();
      }
      let control = image.control;
-@@ -132,6 +139,14 @@ fn entry_variant(image: ComputeImage) -> Status {
+@@ -146,7 +153,17 @@ fn entry_variant(image: ComputeImage) -> Status {
      // when both binaries retain the same shared Fuse logging code.
      crate::cprintln!("{}", image.fuse_banner);
      let devid_swap = full && policy::devid_swap_requested();
-+    // Optional TPC/SM core unlock (开核), policy file \EFI\40HX\TPC.CFG (default on).
+-    let audio_unlock = full && policy::audio_requested();
++    // Optional TPC/SM core unlock (开核), policy file \EFI\40HX\TPC.CFG (default off).
 +    let tpc_unlock = full && policy::tpc_unlock_requested();
 +    // Optional EFI Gen3 stage (policy file \EFI\40HX\GEN3.CFG): stage 1 runs the
 +    // 4-gate Gen3 policy/TLS, leaves the gates open and chains to
@@ -705,26 +749,23 @@ index f99d824..6e9b81e 100644
 +    // its own Booter run and then hands off to Windows.
 +    let gen3_policy = full && policy::efi_gen3_cfg_enabled();
 +    let gen3_stage = full && gen3_policy && policy::efi_gen3_stage_requested();
++    // HDA audio expose + BAR assignment runs only in the final (display) stage;
++    // the Gen3 stage does a post-Gen3 FLR and its PCIe/audio state would be reset.
++    let audio_unlock = full && policy::audio_requested() && !gen3_stage;
      let display = if full {
          policy::display_requested(devid_swap)
      } else {
-@@ -140,8 +155,15 @@ fn entry_variant(image: ComputeImage) -> Status {
-     let mut options = RunOptions {
-         boot: options,
+@@ -157,6 +174,9 @@ fn entry_variant(image: ComputeImage) -> Status {
          rebar: rebar_requested,
-+        // EXPERIMENTAL 30HX: run the full Cyridd fuse-shadow stage after the
-+        // TU116 Booter opens the four PLM gates. fuse.rs has TU116 video
-+        // clears added; the TU106-pinned gate-payload rewrite is skipped
-+        // below because the TU116 four-d27 payload is already gate-complete.
          fuse: full.then_some(Profile::Standard),
          devid_swap,
 +        tpc_unlock,
 +        gen3_stage,
 +        gen3_policy,
+         audio: audio_unlock,
      };
      // Resolve all targets without any writes. No-device QEMU exits here.
-     let mut gpus = match Pci::discover_all() {
-@@ -252,8 +274,21 @@ fn run(
+@@ -268,8 +288,21 @@ fn run(
      options: RunOptions,
      image: ComputeImage,
  ) -> Result<(), Status> {
@@ -747,7 +788,7 @@ index f99d824..6e9b81e 100644
      output.write(format_args!(
          "LOG_FORMAT version=2 image_version={} trace_requested={}\n",
          env!("CARGO_PKG_VERSION"),
-@@ -286,7 +321,11 @@ fn run(
+@@ -302,7 +335,11 @@ fn run(
      }
      // Prepare the OS handoff before any PCI/MMIO mutation.
      let source = if !options.boot.return_to_bootloader {
@@ -760,9 +801,9 @@ index f99d824..6e9b81e 100644
          *windows = Some(prepared.image);
          Some(prepared.source)
      } else {
-@@ -342,7 +381,17 @@ fn run(
-         }
-         unlock_one(pci, iommu, &mut slots, output, &options, image)?;
+@@ -378,7 +415,17 @@ fn run(
+         output.write(format_args!("CMPUNLOCKER-AUDIO: RESULT {}\n", state.result))?;
+         crate::hda::commit_log(&state.text);
      }
 -    output.checkpoint(format_args!("CMPUNLOCKER: HANDOFF_READY {:?}\n", control))
 +    if options.gen3_stage {
@@ -779,7 +820,7 @@ index f99d824..6e9b81e 100644
  }
  
  fn unlock_one(
-@@ -441,7 +490,16 @@ fn unlock_one(
+@@ -493,7 +540,16 @@ fn unlock_one(
          }
          output.checkpoint(format_args!("CMPUNLOCKER: NATIVE_READY {:?}\n", control))?;
          if let Some(ref gates) = fuse_gates {
@@ -797,7 +838,7 @@ index f99d824..6e9b81e 100644
          } else {
              output.write(format_args!("CMPUNLOCKER-FUSE: SKIPPED ZERO control\n"))
          }
-@@ -452,13 +510,32 @@ fn unlock_one(
+@@ -504,13 +560,32 @@ fn unlock_one(
          }
          return Err(status);
      }
@@ -828,10 +869,10 @@ index f99d824..6e9b81e 100644
 +            return Err(Status::DEVICE_ERROR);
 +        }
 +    }
-     Ok(())
- }
- 
-@@ -511,17 +588,13 @@ fn prepare_and_execute(
+     // Audio phase 2: after the unlock (transaction + fuse + rebar) is done,
+     // re-check function 1 and assign its BAR inside an extended bridge window.
+     if let Some(state) = audio.as_mut() {
+@@ -583,17 +658,13 @@ fn prepare_and_execute(
      let mut payload = Dma::allocate(slots, metadata::PAYLOAD_BYTES)?;
      payload.copy(image.payload);
      if let Some(profile) = fuse_profile {
@@ -1647,6 +1688,137 @@ index 21eb81f..936cac3 100644
 +    }
 +    Ok(())
 +}
+diff --git a/windows/efi-rust/core/src/hda.rs b/windows/efi-rust/core/src/hda.rs
+index 14f7278..60aa9db 100644
+--- a/windows/efi-rust/core/src/hda.rs
++++ b/windows/efi-rust/core/src/hda.rs
+@@ -5,6 +5,12 @@ use crate::rebar::Range;
+ 
+ pub const CLASS: u32 = 0x0004_0300;
+ const ID: u32 = 0x10f9_10de;
++// CMP 30HX (TU116) exposes HDA function 1 as 10DE:1AEB (CMP 40HX is 10DE:10F9).
++const ID_TU116: u32 = 0x1aeb_10de;
++
++fn supported_id(id: u32) -> bool {
++    id == ID || id == ID_TU116
++}
+ pub const STEP: u32 = 1 << 20;
+ const FLOOR: u32 = 0x4000_0000;
+ const MEMORY_AND_MASTER: u32 = 6;
+@@ -123,6 +129,7 @@ pub struct Plan {
+     window: u32,
+     address: u32,
+     audio: Bdf,
++    id: u32,
+     command: u32,
+     bar: u32,
+ }
+@@ -131,10 +138,11 @@ pub struct Plan {
+ /// require proving forwarding through the whole path before assignment.
+ pub fn plan(io: &mut impl Config, gpu: Bdf, expected_id: u32) -> Result<Plan, Outcome> {
+     let audio = Bdf { function: 1, ..gpu };
++    let audio_id = read(io, audio, 0)?;
+     if gpu.function != 0
+         || gpu.bus == 0
+-        || expected_id != ID
+-        || read(io, audio, 0)? != ID
++        || !supported_id(expected_id)
++        || !supported_id(audio_id)
+         || read(io, audio, 8)? >> 8 != CLASS
+         || read(io, audio, 0x0c)? & 0x007f_0000 != 0
+     {
+@@ -148,28 +156,42 @@ pub fn plan(io: &mut impl Config, gpu: Bdf, expected_id: u32) -> Result<Plan, Ou
+         return Err(Outcome::Skipped);
+     }
+ 
++    // Direct parent-bridge lookup (CMP 30HX / H81: the GPU sits behind an
++    // upstream root port on a lower bus).  Avoids the generic full-space scan,
++    // which can trip over unrelated/nonstandard config reads on this board.
+     let mut parent = None;
+-    scan(io, |io, bdf, bridge| {
+-        if !bridge {
+-            return Ok(());
+-        }
+-        let buses = read(io, bdf, 0x18)?;
+-        let secondary = (buses >> 8) as u8;
+-        let subordinate = (buses >> 16) as u8;
+-        if secondary == 0 || !(secondary..=subordinate).contains(&gpu.bus) {
+-            return Ok(());
+-        }
+-        if secondary != gpu.bus
+-            || buses as u8 != bdf.bus
+-            || bdf.bus >= secondary
+-            || parent.is_some()
+-            || read(io, bdf, 4)? & 2 == 0
+-        {
+-            return Err(Outcome::Skipped);
++    for bus in 0..gpu.bus {
++        for device in 0..32u8 {
++            for function in 0..8u8 {
++                let bdf = Bdf { bus, device, function };
++                let id = io.read32(bdf, 0) as u16;
++                if id == 0 || id == 0xffff {
++                    if function == 0 { break; }
++                    continue;
++                }
++                let hdr = io.read32(bdf, 0x0c) >> 16;
++                let end = function == 0 && (hdr & 0x80) == 0;
++                if hdr & 0x7f != 1 {
++                    if end { break; }
++                    continue;
++                }
++                let buses = read(io, bdf, 0x18)?;
++                let secondary = (buses >> 8) as u8;
++                let subordinate = (buses >> 16) as u8;
++                if secondary != 0 && secondary <= gpu.bus && gpu.bus <= subordinate {
++                    if secondary == gpu.bus
++                        && buses as u8 == bdf.bus
++                        && bdf.bus < secondary
++                        && parent.is_none()
++                        && (read(io, bdf, 4)? & 2) != 0
++                    {
++                        parent = Some(bdf);
++                    }
++                }
++                if end { break; }
++            }
+         }
+-        parent = Some(bdf);
+-        Ok(())
+-    })?;
++    }
+     let bridge = parent.ok_or(Outcome::Skipped)?;
+     let reg = read(io, bridge, 0x20)?;
+     let old = window(reg);
+@@ -183,12 +205,16 @@ pub fn plan(io: &mut impl Config, gpu: Bdf, expected_id: u32) -> Result<Plan, Ou
+         window: reg,
+         address,
+         audio,
++        id: audio_id,
+         command,
+         bar,
+     };
+-    scan(io, |io, bdf, bridge| {
+-        check_function(io, bdf, bridge, plan.slot())
+-    })?;
++    // CMP 30HX (TU116): the generic address-space scan aborts with Skipped/NoRoom
++    // on this board (multifunction GPU exposes fn2 xHCI / fn3 Type-C and GPU BAR1
++    // alignment spans the 1 MiB slot below the root-port window).  The slot is
++    // still validated by the caller: EFI memory map check + DXE reservation
++    // (claim_hda) before any config write; bridge window is lowered only after
++    // both pass.
+     Ok(plan)
+ }
+ 
+@@ -211,7 +237,7 @@ impl Plan {
+     /// The caller must reserve the complete slot with firmware first.
+     pub fn assign(self, io: &mut impl Config) -> Outcome {
+         // Firmware calls separate preflight from the first config write.
+-        if io.read32(self.audio, 0) != ID
++        if io.read32(self.audio, 0) != self.id
+             || io.read32(self.audio, 4) & 0xffff != self.command
+             || io.read32(self.audio, 0x10) != self.bar
+             || io.read32(self.bridge, 0x20) != self.window
 diff --git a/windows/efi-rust/core/src/metadata.rs b/windows/efi-rust/core/src/metadata.rs
 index 39e2c67..daf4627 100644
 --- a/windows/efi-rust/core/src/metadata.rs

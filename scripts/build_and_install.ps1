@@ -34,9 +34,10 @@ installed via rustup when missing.  Network access is required.
      extract the TU116 Booter (efi/extract_booter_from_btl1.py; pinned
      be0e00ca...).
   4. Build the 5-write V67 payload (efi/make_payload.py; pinned 46d7e34c...).
-  5. Clone Cyridd/cmpunlocker at dcdf63d, apply efi/cmpunlocker-30hx-display.patch,
+  5. Clone Cyridd/cmpunlocker at 01f0bf6e (upstream 2027-01-01: HDA audio
+     opt-in AUDIO.CFG etc.), apply efi/cmpunlocker-30hx-display.patch,
      install the Rust GNU UEFI toolchain if missing (via rustup), and build
-     cmp40-unlock-full.efi (545,792 bytes; the tested build is F3132B44...,
+     cmp40-unlock-full.efi (662,528 bytes; reference build is 73400974...,
      rebuilds differ only in PE header timestamp bytes).
   6. Run scripts/install_display.ps1 (ESP EFI, override ROM, registry profile,
      SYSTEM task, BootNext, post-install self-check).
@@ -119,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_install.ps1 `
 param(
     [string]$StockVbios = '',
     [string]$WorkDir = 'C:\ProgramData\cmp-display\build',
-    [string]$UpstreamRef = 'dcdf63d9bce3000fe796f1b6d14155a44da5049d',
+    [string]$UpstreamRef = '01f0bf6e396969d30d3d5914928b518278e48b2a',
     [string]$NvUnlockerTag = 'v2.3.0-rc5',
     [string]$BooterBtl1 = '',
     [string]$ToolsDir = 'C:\ProgramData\cmp-display',
@@ -132,6 +133,8 @@ param(
     [switch]$NoTpcUnlock,
     [switch]$Rebar,
     [switch]$NoRebar,
+    [switch]$Audio,
+    [switch]$NoAudio,
     [switch]$SignEfi,
     [switch]$NoSignEfi,
     [switch]$NoEfiGen3,
@@ -177,7 +180,7 @@ $PinBooter = 'BE0E00CA9379023438AD6466D9D9F38B2C97F694D54D154553E46479EDC96AF0'
 $PinRom = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
 $PinPayloadC = '46d7e34c6a2ff5f496b6454a0fdc9118231e5860efe6784965d2da25674be267'
 $PinRomC = '8e958d2811f50475cd7367ae88bfbb011adee645e18ecb42e442a58f49be27ee'
-$TestedEfiSha = '39A16E719B22840E225E7882508EA6D2B92443248935D1DBEDD0E1674379291E'
+$TestedEfiSha = '752AFCF4D1FA61D2D5A5A94A849808EA9009677BBFC0CB95444DFD8AC4096401'
 
 function Step([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host ('[+] ' + $m) -ForegroundColor Green }
@@ -688,7 +691,7 @@ if (-not (Test-Path -LiteralPath $efiOut)) { Die "EFI output missing: $efiOut" }
 $efiLen = (Get-Item -LiteralPath $efiOut).Length
 $efiSha = (Get-FileHash -LiteralPath $efiOut -Algorithm SHA256).Hash
 Write-Host ("    built len={0} sha256={1}" -f $efiLen, $efiSha)
-if ($efiLen -ne 624128) { Write-Warning "unexpected EFI size $efiLen (tested build is 624128 bytes)" }
+if ($efiLen -ne 662528) { Write-Warning "unexpected EFI size $efiLen (reference build is 662528 bytes)" }
 if ($efiSha -ne $TestedEfiSha) {
     Write-Host "    note: sha differs from the tested build only in PE header timestamp bytes (expected for rebuilds)."
 }
@@ -709,6 +712,7 @@ $instArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $h
 if ($SkipVerify) { $instArgs += '-SkipVerify' }
 if ($TpcUnlock -and -not $NoTpcUnlock) { $instArgs += '-TpcUnlock' }
 if ($Rebar -and -not $NoRebar) { $instArgs += '-Rebar' }
+if ($Audio -and -not $NoAudio) { $instArgs += '-Audio' }
 if ($SignEfi -and -not $NoSignEfi) { $instArgs += '-SignEfi' }
 if ($NoEfiGen3) { $instArgs += '-NoEfiGen3' }
 if ($NoPowerTweaks) { $instArgs += '-NoPowerTweaks' }

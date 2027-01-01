@@ -40,12 +40,12 @@ powershell -ExecutionPolicy Bypass -File scripts\build_and_install.ps1 -StockVbi
 - **做法：两级 EFI 兼顾 Gen3 与 NOFLR 显示** — Gen3 阶段需要 post-Gen3 FLR 清残留，而显示解锁不能做 FLR，于是拆成 `BOOTX64.EFI`（Gen3 阶段）→ `DISPLAY.EFI`（NOFLR 显示阶段，并在门还开着时重写一次 TLS）→ Windows；4 门负载与社区工具相同布局（SHA-256 `56e5addb…`）。
 - **配套**：结构驱动的 VBIOS 补丁生成器（核心）；一键 GUI 安装器、Check-And-Fix / 救急恢复 / 清理旧版 / 烤机 / 功耗 / 链路切换 / 开机健康记录等**附加工具**——把上面的思路做成可回滚、可诊断的日常工具。
 
-## 附加工具：CMP30HX-Setup.exe（GUI「30HX 解锁工具」v1.2.0）
+## 附加工具：CMP30HX-Setup.exe（GUI「30HX 解锁工具」v1.2.1）
 
 `CMP30HX-Setup.exe` 是**附加的一键安装 / 管理工具**（核心解锁代码仍是上面的 EFI 补丁与 VBIOS 覆盖生成器），把核心代码和常用脚本包装成 GUI。**仓库不提交编译后的 EXE**：可从源码用 `tools\oneclick\build.ps1` 构建，或直接使用 Release zip 里按该 tag 源码构建的 `CMP30HX-Setup.exe`（版本常量见 `tools/oneclick/CMP30HXSetup.cs` 的 `GuiVersion` / `ReleaseTag`）：
 
 - 安装 / 恢复：自动抓取本卡 VBIOS 或使用指定 `.rom`，构建覆盖与 EFI，写入 ESP 和注册表；**开始安装** / **恢复原状（卸载）**
-- 状态卡片、进度条、**高级选项 ▾**（开核默认关 / ReBAR 默认关 / Secure Boot 自签默认关 / EFI Gen3 默认开 / Gen3 稳定性默认开）
+- 状态卡片、进度条、**高级选项 ▾**（开核默认关 / ReBAR 默认关 / **音频（实验性）默认关** / Secure Boot 自签默认关 / EFI Gen3 默认开 / Gen3 稳定性默认开）
 - 工具按钮：刷新状态 / 跑分·自检 / 检查与修复（`Check-And-Fix.cmd`）/ 收集报告 / 救急恢复（`Emergency-Restore.cmd`，WinRE 可用）/ **清理旧版**（`Clean-Old.cmd`，卸载旧安装并备份清理 rommel / `CMP30HXUnlocker` / Gen2 AIO 等残留）/ 切 Gen3 / 切 Gen2
 - 关于 / 检查更新、悬停提示、记住选项（`gui-prefs.ini`）、失败自动打开日志、命令行 `--status` / `--self-test` / `--collect` / `--clean-old`
 
@@ -73,9 +73,10 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Gen3 稳定性 | 默认关闭快速启动与 PCIe ASPM（原值保存，卸载恢复）；每次开机写 `work\boot-health.log` 健康记录 |
 | TPC/SM 开核（可选，默认关） | 勾选或 `-TpcUnlock` 才把 22 SM 解到 24 SM |
 | ReBAR 8 GiB（可选，默认关，实验性） | 需要 BIOS Above 4G Decoding + 空闲 8 GiB MMIO，否则 EFI 跳过；本机未验证生效 |
+| 音频：DP/HDMI 声音（实验性，默认关） | 上游 HDA 解锁步骤（写 `\EFI\40HX\AUDIO.CFG=1`）；在 ASUS 30HX + H81M-E33 上实测 HDA 控制器 `10DE:1AEB`、`NVIDIA High Definition Audio` 与 `P2710R-PRO (NVIDIA High Definition Audio)` 输出端点正常；实际播放声音与其他主板未确认（失败只影响音频，看 `HDAEXP.TXT`） |
 | 视频引擎 | EFI 熔丝阶段清 NVDEC / NVENC / VIDEO 禁用影子（仅检查用户态 DLL，无硬件编解码实测） |
 | Secure Boot 自签（可选，高级） | 自签 ESP 上的 EFI 并导出 `CMP30HX-SB.cer`，需手动把证书加入 BIOS db |
-| 安装器（附加，GUI v1.2.0「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、清理旧版 / 其它工具残留、命令行模式 |
+| 安装器（附加，GUI v1.2.1「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠（含音频实验性选项）、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、清理旧版 / 其它工具残留、命令行模式 |
 | 检查与修复（附加） | `Check-And-Fix.cmd`：自动修复常见问题 + 桌面诊断报告（EFI 日志、驱动、WHEA/PCIe 事件、跑分、自动判读） |
 | 收集报告 / 救急恢复 / 清理旧版（附加） | 一键打包报告与日志；`Emergency-Restore.cmd` 不依赖 EFI / 驱动 / Python（WinRE 可用）；清理旧版（GUI「清理旧版」/ `Clean-Old.cmd` / `--clean-old`）卸载旧安装并备份清理其它 30HX 工具残留 |
 | 烤机 / 功耗 / 链路（附加） | `bench_gpu.py --stress N [--json]`；`power_mode.ps1 -Limit 125\|145`；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |

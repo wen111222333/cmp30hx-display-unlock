@@ -1,4 +1,4 @@
-﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.2.0 — display name "30HX 解锁工具")
+﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.2.1 — display name "30HX 解锁工具")
 
 `CMP30HX-Setup.exe` is the one-click installer for the CMP 30HX display
 unlock. It is built from `CMP30HXSetup.cs` + `app.manifest` with the built-in
@@ -57,8 +57,8 @@ an EXE built from the tagged source, or build it yourself with
 5. On success shows a green summary with **立即重启 / 稍后重启**; on failure shows
    the exit code, common causes, **开始安装** again and a button to open the log.
 
-Window layout (v1.2.0, simplified/restyled): window title and header title are
-**30HX 解锁工具** (subtitle "CMP 30HX 显示解锁 + PCIe Gen3 · 一键安装 / 恢复 · v1.2.0");
+Window layout (v1.2.1, simplified/restyled): window title and header title are
+**30HX 解锁工具** (subtitle "CMP 30HX 显示解锁 + PCIe Gen3 · 一键安装 / 恢复 · v1.2.1");
 a thin **progress bar** below the status line (marquee while reading status at
 startup / during restore and utility runs; determinate during install: build
 steps `=== n/6 ...` map to 22/34/46/58/70/82 %, VBIOS override 40 %, EFI built
@@ -76,7 +76,7 @@ a flat **utility row** (刷新状态 / 跑分·自检 / 检查与修复 / 收集
 清理旧版 / 切 Gen3 / 切 Gen2, 32 px high, light grey; 救急恢复 uses amber text); and the
 bottom primary row (**开始安装** blue filled / **立即重启** green filled on the
 same slot, **稍后重启**, **打开日志**, **恢复原状（卸载）** red outline on the right).
-The five checkboxes (开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段, Gen3 稳定性)
+The six checkboxes (开核, ReBAR, 音频 HDA (experimental), Secure Boot 自签, EFI Gen3 阶段, Gen3 稳定性)
 are collapsed inside **高级选项** by default (two-column white panel); the status
 card, log box and buttons re-layout when it is toggled or the window is resized.
 
@@ -121,6 +121,7 @@ CMP30HX-Setup.exe --status          print status summary (CLI, no window, needs 
 CMP30HX-Setup.exe --self-test       verify_display.ps1 + bench_gpu.py (CLI)
 CMP30HX-Setup.exe --collect         pack reports + logs into Desktop\CMP30HX-报告包-*.zip (CLI)
 CMP30HX-Setup.exe --clean-old       uninstall old version + clean leftovers of rommel / CMP30HXUnlocker / Gen2 AIO ... (CLI)
+CMP30HX-Setup.exe --audio | --no-audio  experimental HDA audio (AUDIO.CFG=1/0, 30HX 10DE:1AEB)
 CMP30HX-Setup.exe [<vbios.rom>]     drag a rom / pass the path to skip auto-find
 CMP30HX-Setup.exe --tpc             tick the TPC/SM core unlock (still asks first)
 CMP30HX-Setup.exe --no-tpc          keep the TPC/SM core unlock off (default)
@@ -170,8 +171,9 @@ only. CI (`.github/workflows/ci.yml`) rebuilds the GUI from source and also
 fails if a compiled `CMP30HX-Setup.exe` is ever committed.
 
 Change the version string in `CMP30HXSetup.cs` (`GuiVersion` / `ver.Text`, currently
-`v1.2.0`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title
-is `30HX 解锁工具`) and `CHANGELOG.md` when releasing. v1.2.0 has five checkboxes inside 高级选项:
+`v1.2.1`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title
+is `30HX 解锁工具`) and `CHANGELOG.md` when releasing. v1.2.1 has six checkboxes inside 高级选项:
+开核, ReBAR, 音频 HDA (experimental, default OFF; `-Audio` / `-NoAudio` / `AUDIO.CFG=1`),
 开核, ReBAR, Secure Boot 自签, EFI Gen3 阶段 (default ON), Gen3 稳定性
 (关快速启动 + ASPM, default ON) and passes `-TpcUnlock`/`-NoTpcUnlock`,
 `-Rebar`/`-NoRebar`, `-SignEfi`/`-NoSignEfi`, `-NoEfiGen3`, `-NoPowerTweaks`
@@ -232,3 +234,5 @@ verified, `clean_old_tools.ps1` verified end-to-end from an elevated shell with
 probe leftovers (task, ProgramData folder, firmware entries, ESP `\EFI\40HX`)
 and followed by a successful `build_and_install.ps1` reinstall; the new button
 click itself was not automated.
+
+v1.2.1 (2027-01-01): rebuilt with csc (50,688 bytes, per-build SHA-256) adding the experimental HDA audio checkbox (`--audio` / `--no-audio`, `-Audio` / `-NoAudio`, `\EFI\40HX\AUDIO.CFG`), while upstream cmpunlocker was moved to `01f0bf6e` (HDA audio step) and the 30HX patch gained `10DE:1AEB` / resource-assignment support; verified on ASUS 30HX + MSI H81M-E33 that Windows enumerates `High Definition Audio 控制器` (`10DE:1AEB`) OK and endpoint `P2710R-PRO (NVIDIA High Definition Audio)`; audible playback and other motherboards not yet confirmed. GUI button click for 音频 was not UI-automated.

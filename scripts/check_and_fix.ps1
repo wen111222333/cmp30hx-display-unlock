@@ -177,6 +177,20 @@ try {
                 Fixed '补写 \EFI\40HX\REBAR.CFG = 0（默认关 ReBAR；要启用 8 GiB ReBAR 请重跑安装器并勾选）'
             } catch { Manual ('REBAR.CFG 写入失败: ' + $_.Exception.Message) }
         }
+        # AUDIO.CFG (HDA audio opt-in; missing = off; keep an explicit =1)
+        $audioTxt = ''
+        $audioCfg = Join-Path $tpcDir 'AUDIO.CFG'
+        if (Test-Path -LiteralPath $audioCfg) { $audioTxt = ((Get-Content -LiteralPath $audioCfg -Raw -ErrorAction SilentlyContinue) + '').Trim() }
+        if ($audioTxt -eq 'CMP40HX_AUDIO_V1=1' -or $audioTxt -eq 'CMP40HX_AUDIO_V1=0') {
+            Info ("AUDIO.CFG = " + $audioTxt)
+        } else {
+            try {
+                New-Item -ItemType Directory -Force -Path $tpcDir | Out-Null
+                [IO.File]::WriteAllText($audioCfg, "CMP40HX_AUDIO_V1=0`n", [Text.Encoding]::ASCII)
+                $audioTxt = 'CMP40HX_AUDIO_V1=0'
+                Fixed '补写 \EFI\40HX\AUDIO.CFG = 0（默认关 HDA 音频；要启用请重跑安装器并勾选音频或加 -Audio）'
+            } catch { Manual ('AUDIO.CFG 写入失败: ' + $_.Exception.Message) }
+        }
         # GEN3.CFG (EFI Gen3 stage: stage 1 BOOTX64.EFI -> DISPLAY.EFI -> Windows)
         $gen3Txt = ''
         $gen3Cfg = Join-Path $tpcDir 'GEN3.CFG'
@@ -873,6 +887,8 @@ if ($espLetter) {
     if (Test-Path -LiteralPath "$e\EFI\40HX\REBAR.CFG") { W ("  REBAR.CFG content: " + ((Get-Content -LiteralPath "$e\EFI\40HX\REBAR.CFG" -Raw -ErrorAction SilentlyContinue) + '').Trim()) }
     W (FileInfoLine "$e\EFI\40HX\GEN3.CFG")
     if (Test-Path -LiteralPath "$e\EFI\40HX\GEN3.CFG") { W ("  GEN3.CFG content: " + ((Get-Content -LiteralPath "$e\EFI\40HX\GEN3.CFG" -Raw -ErrorAction SilentlyContinue) + '').Trim()) }
+    W (FileInfoLine "$e\EFI\40HX\AUDIO.CFG")
+    if (Test-Path -LiteralPath "$e\EFI\40HX\AUDIO.CFG") { W ("  AUDIO.CFG content: " + ((Get-Content -LiteralPath "$e\EFI\40HX\AUDIO.CFG" -Raw -ErrorAction SilentlyContinue) + '').Trim()) }
     W '--- \EFI\30HX 文件列表'
     Try-W { if (Test-Path -LiteralPath "$e\EFI\30HX") { Get-ChildItem -LiteralPath "$e\EFI\30HX" -Force | ForEach-Object { W ("  {0}  {1}  {2}" -f $_.Length, $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), $_.Name) } } else { W '  (missing)' } }
     W '--- \EFI\40HX\LOGS 文件列表（L*.LOG；最后一行日志的时间应 >= 本次开机时间）'

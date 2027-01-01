@@ -29,6 +29,8 @@ param(
     [switch]$NoTpcUnlock,
     [switch]$Rebar,
     [switch]$NoRebar,
+    [switch]$Audio,
+    [switch]$NoAudio,
     [switch]$SignEfi,
     [switch]$NoSignEfi,
     [switch]$NoEfiGen3,
@@ -43,7 +45,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 
 $here = $PSScriptRoot
 $repoRoot = Split-Path -Parent $here
-$EfiSha = '39A16E719B22840E225E7882508EA6D2B92443248935D1DBEDD0E1674379291E'
+$EfiSha = '752AFCF4D1FA61D2D5A5A94A849808EA9009677BBFC0CB95444DFD8AC4096401'
 $VbiosSha = '8E958D2811F50475CD7367AE88BFBB011ADEE645E18ECB42E442A58F49BE27EE'
 
 function Find-Python {
@@ -162,6 +164,19 @@ if ($Rebar -and -not $NoRebar) {
 } else {
     [IO.File]::WriteAllText($rebarCfg, "CMP40HX_REBAR_V1=0`n", [Text.Encoding]::ASCII)
     Write-Host '[+] ReBAR 8 GiB (experimental): OFF  (EFI\40HX\REBAR.CFG=0, default)'
+}
+
+# 1c-2. Optional HDA audio output (experimental, default OFF): policy file
+#       \EFI\40HX\AUDIO.CFG "CMP40HX_AUDIO_V1=1" lets the display-stage EFI
+#       expose the hidden HDA function (PCI function 1) and assign its BAR.
+#       Default (no switch) = OFF (AUDIO.CFG=0). -Audio opts in; -NoAudio wins.
+$audioCfg = Join-Path $policyDir 'AUDIO.CFG'
+if ($Audio -and -not $NoAudio) {
+    [IO.File]::WriteAllText($audioCfg, "CMP40HX_AUDIO_V1=1`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] HDA audio output (experimental): ON    (EFI\40HX\AUDIO.CFG=1, opted in)'
+} else {
+    [IO.File]::WriteAllText($audioCfg, "CMP40HX_AUDIO_V1=0`n", [Text.Encoding]::ASCII)
+    Write-Host '[+] HDA audio output (experimental): OFF   (EFI\40HX\AUDIO.CFG=0, default)'
 }
 
 # 1d. EFI-stage Gen3 (default ON): policy file \EFI\40HX\GEN3.CFG.
@@ -393,6 +408,7 @@ Write-Host '  * If the newest EFI log has no HANDOFF_READY, the task skips armin
 Write-Host '    after fixing the EFI run "python C:\ProgramData\cmp-display\display_bootnext_arm.py" manually.'
 Write-Host '  * After the reboot run: powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_display.ps1'
 if ($Rebar -and -not $NoRebar) { Write-Host '  * ReBAR 8 GiB requested (EFI\40HX\REBAR.CFG=1): needs BIOS Above 4G Decoding and a free' ; Write-Host '    8 GiB-aligned MMIO window; run Check-And-Fix.cmd / bench_gpu.py after reboot to see BAR1.' }
+if ($Audio -and -not $NoAudio) { Write-Host '  * HDA audio (experimental, EFI\40HX\AUDIO.CFG=1): after reboot check Device Manager / playback devices' ; Write-Host '    for an NVIDIA HDA audio function (not yet hardware-verified on 30HX; may not work on all boards).' }
 if ($SignEfi -and -not $NoSignEfi) { Write-Host '  * Secure Boot self-sign requested: append C:\ProgramData\cmp-display\CMP30HX-SB.cer to BIOS' ; Write-Host '    Key Management -> Authorized Signatures (db) before enabling Secure Boot.' }
 if (-not $NoEfiGen3) { Write-Host '  * EFI Gen3 stage enabled: BOOTX64.EFI (Gen3 policy/TLS + post-Gen3 FLR) chains to DISPLAY.EFI' ; Write-Host '    (display unlock, NOFLR) which then chainloads Windows.' }
 if ($NoPowerTweaks) { Write-Host '  * Power tweaks: OFF (-NoPowerTweaks); Fast Startup / PCIe ASPM left unchanged.' } else { Write-Host '  * Power tweaks: Fast Startup disabled and PCIe ASPM Off (saved in power-before-unlock.json; uninstall restores them).' }

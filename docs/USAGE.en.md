@@ -35,7 +35,7 @@ The **清理旧版** button in the GUI utility row, `Clean-Old.cmd` in the repo 
 - Difference from "恢复原状 (uninstall)" / "救急恢复": those only remove this tool's own installation; **清理旧版** also handles leftovers of other 30HX unlock tools (old single-EFI installs, rommel, Gen2 AIO ...), so use it before upgrading from an old version or reinstalling
 - After cleaning, reinstall (`CMP30HX-Setup.exe` → 开始安装) and reboot
 
-## 2. Install and restore (GUI "30HX 解锁工具" v1.2.0)
+## 2. Install and restore (GUI "30HX 解锁工具" v1.2.1)
 
 `CMP30HX-Setup.exe` (Release zip root, display name **30HX 解锁工具**; the repo does not commit the binary - build it from source with `tools\oneclick\build.ps1`):
 
@@ -50,6 +50,7 @@ The **清理旧版** button in the GUI utility row, `Clean-Old.cmd` in the repo 
   - **Secure Boot：自签 EFI（高级）** — default OFF; creates / reuses a self-signed code-signing certificate `CN=CMP30HX-EFI-SelfSign`, signs `BOOTX64.EFI` + `DISPLAY.EFI`, exports `CMP30HX-SB.cer`; you must append it in BIOS → Key Management → Authorized Signatures (db); the installer never changes BIOS Secure Boot settings.
   - **EFI Gen3 阶段（推荐）** — default ON; `GEN3.CFG=1`: `BOOTX64.EFI` (Gen3 stage) → `DISPLAY.EFI` (display stage) → Windows; untick for `=0` (single EFI, Gen3 via Windows task only).
   - **Gen3 稳定性：关快速启动 + ASPM** — default ON; installer sets `HiberbootEnabled=0` and PCIe ASPM AC/DC=0, originals saved once to `power-before-unlock.json`, restored on uninstall or with `-NoPowerTweaks`.
+  - **音频：DP/HDMI 声音（实验性）** — default OFF; writes `\EFI\40HX\AUDIO.CFG=1`; the display-stage EFI exposes the hidden HDA function (30HX `10DE:1AEB`) and assigns its BAR0. Verified on ASUS 30HX + MSI H81M-E33: HDA controller / `NVIDIA High Definition Audio` / `P2710R-PRO (NVIDIA High Definition Audio)` endpoint enumerated OK; **actual audible playback and other motherboards are not confirmed** (root-port window layout dependent; failures affect audio only; see ESP `\EFI\40HX\HDAEXP.TXT`, common tags `VISIBLE_NO_ROOM` / `VISIBLE_RESOURCE_SKIPPED`).
   - Choices are remembered in `C:\ProgramData\cmp-display\gui-prefs.ini`; CLI flags override for that run.
 - Opening the window does **not** start installing (only `--uninstall`, `--resume`, a passed / dropped `.rom` etc. auto-start).
 - `BootOrder` always keeps Windows Boot Manager first; the EFI runs through a one-shot `BootNext` re-armed by the SYSTEM task `CMP30HX-DisplayBootNext`; if the newest EFI log lacks `HANDOFF_READY`, arming stops (no boot loop).
@@ -77,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Collect reports | GUI 收集报告 or `scripts\collect_reports.ps1` (Desktop `CMP30HX-报告包-*.zip`) |
 | Verify release | `Verify-Release.cmd` (against `SHA256SUMS.txt`) |
 | Driver signature | "驱动签名" line of `scripts\status_summary.ps1` (signer of `nvlddmkm.sys`) |
-| Console install | `scripts\build_and_install.ps1 -StockVbios <your.rom>` or `-AutoDump`; optional `-TpcUnlock`, `-Rebar`, `-SignEfi`, `-NoEfiGen3`, `-NoPowerTweaks` |
+| Console install | `scripts\build_and_install.ps1 -StockVbios <your.rom>` or `-AutoDump`; optional `-TpcUnlock`, `-Rebar`, `-Audio` (experimental HDA audio), `-SignEfi`, `-NoEfiGen3`, `-NoPowerTweaks` |
 | Full script reference | [`scripts/README.md`](../scripts/README.md) |
 
 ## 4. Check-And-Fix (all-in-one)
@@ -89,7 +90,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Item | Action |
 |---|---|
 | Leftover ESP drive letters (`Q:/R:/S:/T:/W:/V:/U:` pointing at the EFI partition) | released |
-| `\EFI\40HX\TPC.CFG` / `REBAR.CFG` / `GEN3.CFG` missing or wrong | rewritten to defaults (`TPC=0`, `REBAR=0`, `GEN3=1` when `DISPLAY.EFI` exists, `0` for an old single EFI); an explicit `REBAR.CFG=1` is kept |
+| `\EFI\40HX\TPC.CFG` / `REBAR.CFG` / `AUDIO.CFG` / `GEN3.CFG` missing or wrong | rewritten to defaults (`TPC=0`, `REBAR=0`, `AUDIO=0`, `GEN3=1` when `DISPLAY.EFI` exists, `0` for an old single EFI); an explicit `REBAR.CFG=1` / `AUDIO.CFG=1` is kept |
 | `GEN3.CFG=1` but `\EFI\30HX\DISPLAY.EFI` missing | copied from `BOOTX64.EFI` |
 | 17 GPU display profile registry values | completed / corrected |
 | `RMPcieLinkSpeed=0x80000009` (old Gen2 / Vietnamese Gen2 lock) | reported and corrected to `5` |
@@ -145,6 +146,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 ## 7. Limitations and notes
 
 - **For personal testing only: it may have bugs, the unlock may fail, and the system may fail to boot. Prepare system recovery tools before use (iGPU / second GPU, Windows install media or WinRE / recovery USB, VBIOS backup and `Emergency-Restore.cmd`).**
+- **HDA audio (experimental, default OFF)**: verified on ASUS 30HX + MSI H81M-E33 only to the point that the HDA controller and an NVIDIA High Definition Audio endpoint appear; actual audible playback and other motherboards are not confirmed. Failures affect audio only; reinstall unticked (`AUDIO.CFG=0`) or delete the file to disable.
 - End-to-end display unlock is fully tested only on **ASUS CMP 30HX (`90.16.58.00.21`) + RainCandy 621.72 modified driver + MSI H81M-E33**; other brands / boards / drivers / VBIOS need their own verification.
 - **Colorful 30HX (`90.16.58.00.27`)** VBIOS override was verified against the card's stock ROM (same layout, 77 edits, 0 warnings, output hash matches the file built on that machine); no monitor/EDID was attached there, so DP output is still to be confirmed. Other 30HX VBIOS layouts are adapted automatically but **not individually tested**; missing anchors stop with `needs a dedicated adapter` — run `--diagnose` and send the output / `.rom` for an adapter (see section 1b).
 - **A modified driver is required**; RainCandy 621.72 is only a recommendation (fully tested), not mandatory; the official signed driver was not made to work (one report so far, root cause not isolated).

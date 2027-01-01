@@ -13,7 +13,7 @@ toolchain (target `x86_64-unknown-uefi`), built on Windows.
 ```powershell
 git clone https://github.com/Cyridd/cmpunlocker.git
 cd cmpunlocker
-git checkout dcdf63d9bce3000fe796f1b6d14155a44da5049d
+git checkout 01f0bf6e396969d30d3d5914928b518278e48b2a
 git apply <path-to-this-repo>\efi\cmpunlocker-30hx-display.patch
 ```
 
@@ -61,10 +61,11 @@ path:
   closing them and handing off; the 5-write cleanup payload (RESET_PLM + WPR2
   down + SEC2 reset) is still used in stage 2. `GEN3.CFG=0` or a missing file
   makes `BOOTX64.EFI` run the display stage directly (old single-EFI
-  behaviour). The test build is 624,128 bytes, SHA-256
-  `39a16e719b22840e225e7882508ea6d2b92443248935d1dbedd0e1674379291e` (two
-  64 KiB payloads embedded; the signed copy on the ESP is 625,552 bytes,
-  SHA-256 `65b2f4512edb860ad20f55ba57023ca6cbc8fcd117b0d593730c1ccc3889880b`).
+  behaviour). The reference build (upstream `01f0bf6e` + this patch, including the
+  30HX HDA audio step / debug logging) is 662,528 bytes, SHA-256
+  `752afcf4d1fa61d2d5a5a94a849808ea9009677bbfc0cb95444dfd8ac4096401` (two
+  64 KiB payloads embedded; a self-signed ESP copy adds the certificate blob
+  and changes the hash).
 - `app/src/fuse.rs::handoff_cleanup()` logs `HANDOFF_CLEANUP PRE/RESET/POST`
   and performs host SEC2 falcon reset + 64 KiB DMEM zeroing (possible because
   the payload opened `RESET_PLM`) and restores `MMU_LOCK`/canaries;
@@ -96,12 +97,13 @@ path:
   `OPT_NVDEC_DISABLE` (0x21378), `OPT_NVENC_DISABLE` (0x21414) and
   `OPT_VIDEO_21274` (mirrors retail GTX 1660 SUPER: OPT 0/0, STATUS 6/2) on
   every run; there is no separate policy file for this.
+- **optional HDA audio (experimental, default OFF)**: policy file `\EFI\40HX\AUDIO.CFG` (`CMP40HX_AUDIO_V1=1`). Uses upstream `01f0bf6e`'s merged HDA step (single write `0x8A15C=0x4000000F`, then assign the hidden function-1 BAR0 in a 1 MiB slot below the root-port non-prefetch window). The 30HX patch extends the HDA id check to TU116 `10DE:1AEB` (next to 40HX `10DE:10F9`), ignores the exposed hidden fn2/fn3 (xHCI / Type-C) during the resource preflight, and uses a direct parent-bridge lookup (the generic full-bus scan returned `Skipped` on H81). It runs only in the final display stage (not the Gen3 stage) and appends diagnostics to `\EFI\40HX\HDAEXP.TXT`. Verified on ASUS 30HX + MSI H81-E33: `EXPOSED_AND_ASSIGNED`, Windows HDA `10DE:1AEB` OK and endpoint `P2710R-PRO (NVIDIA High Definition Audio)` appears; actual audible playback and other motherboards are not confirmed.
 - **optional Secure Boot self-sign (installer side, default OFF)**:
   `install_display.ps1 -SignEfi` signs the ESP copy with a LocalMachine\My
   code-signing cert `CN=CMP30HX-EFI-SelfSign` and exports
   `C:\ProgramData\cmp-display\CMP30HX-SB.cer` (append it to BIOS Authorized
   Signatures (db) yourself). The signed EFI differs in size/hash from the
-  unsigned build (624,128 -> 625,552 bytes); the EFI source itself is unchanged.
+  unsigned build (adds the certificate blob; the EFI source itself is unchanged).
 - **optional 8 GiB ReBAR (default OFF)**: policy file `\EFI\40HX\REBAR.CFG`
   (`CMP40HX_REBAR_V1=1\n` enables, `=0\n` disables; missing/invalid = off) or
   load option `--experimental-rebar` (overridden by `norebar`). When enabled the
@@ -167,16 +169,16 @@ cargo +stable-x86_64-pc-windows-gnu build --locked --offline --release --target 
   -p cmp40-efi --features unlock --bin cmp40-unlock-full
 ```
 
-Output: `target\x86_64-unknown-uefi\release\cmp40-unlock-full.efi` (tested
-build: 624,128 bytes, SHA-256
-`39a16e719b22840e225e7882508ea6d2b92443248935d1dbedd0e1674379291e`;
+Output: `target\x86_64-unknown-uefi\release\cmp40-unlock-full.efi` (reference
+build: 662,528 bytes, SHA-256
+`752afcf4d1fa61d2d5a5a94a849808ea9009677bbfc0cb95444dfd8ac4096401`;
 the v1.0.7 single-stage build was 545,792 bytes / `F3132B44...`; the PE header
 timestamp/build-id bytes differ slightly between rebuilds, so the hash may
 differ while the code is identical).
 
-Patch: `efi/cmpunlocker-30hx-display.patch` (76,599 bytes, sha256
-`d4ba02d8ba404141269da2b4713742d109d001c0cae58ec57ecfdc80b08adad0`) applied on
-a clean `dcdf63d` checkout via `git apply`, with the three binary inputs from
+Patch: `efi/cmpunlocker-30hx-display.patch` (83,743 bytes, sha256
+`99a8140ffa457bea8fa166624ff80c6033aedd8e4bff94319d9ca5e70a171d8d`) applied on
+a clean `01f0bf6e` checkout via `git apply`, with the three binary inputs from
 section 2 and the build above. The earlier non-optional build was 544,256 bytes
 (`15E8AC36…`); the current patch adds the `\EFI\40HX\TPC.CFG` core-unlock
 policy and accepts `fwsec_40hx_prod.bin` by size (0x9df0) instead of a single

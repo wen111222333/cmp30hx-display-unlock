@@ -7,9 +7,12 @@ It builds on work released by others; their licenses remain in force.
 
 - <https://github.com/Cyridd/cmpunlocker> — base for
   `efi/cmpunlocker-30hx-display.patch` (upstream commit
-  `dcdf63d9bce3000fe796f1b6d14155a44da5049d`).
+  `01f0bf6e396969d30d3d5914928b518278e48b2a`, 2027-01-01).
 - The patch is a modified/derived work (TU116 adaptation, NOFLR handoff,
-  small staging WPR, 5-write payload support, display stage); the original MIT
+  small staging WPR, 5-write payload support, display stage, and 30HX
+  adaptations of the upstream opt-in HDA audio step: HDA id `10DE:1AEB`,
+  direct parent-bridge lookup, ignore exposed hidden fn2/fn3 during resource
+  preflight, diagnostics); the original MIT
   notice is preserved in `licenses/cmpunlocker-MIT.txt`.
 
 ## cat3399/cmp40hx-display-unlock (MIT)
