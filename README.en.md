@@ -79,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Installer (additional, GUI v1.2.1 "30HX 解锁工具") | status card, progress bar, collapsed Advanced options (incl. experimental audio), About / Check updates, tooltips, remembers choices, auto-opens the log on failure, clean old versions / other tool leftovers, CLI modes |
 | Check-And-Fix (additional) | `Check-And-Fix.cmd`: auto-fix common issues + Desktop diagnostic reports (EFI logs, driver, WHEA/PCIe events, benchmark, automatic read-out) |
 | Collect reports / emergency restore / clean old (additional) | one zip with all reports + logs; `Emergency-Restore.cmd` needs no EFI / driver / Python (works from WinRE); 清理旧版 (GUI button / `Clean-Old.cmd` / `--clean-old`) uninstalls the old install and backs up + removes leftovers of other 30HX tools |
-| Stress / power / link (additional) | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145` (registers `CMP30HX-PowerLimit` boot+45s auto-apply); `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
+| Stress / power / link (additional) | `bench_gpu.py --stress N [--json]`; `power_mode.ps1 -Limit 125\|145`; `set_pcie_gen.ps1 -Gen 2\|3`; `performance_mode.ps1` clock lock |
 
 ## Important notes
 

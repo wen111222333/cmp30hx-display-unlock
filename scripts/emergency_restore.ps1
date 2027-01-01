@@ -35,10 +35,10 @@ function Say([string]$s) { Write-Host $s }
 $errors = 0
 
 # 1. Scheduled tasks
-foreach ($tn in 'CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-BootHealth', 'CMP30HX-PowerLimit', 'CMP30HX-DumpResume', 'CMP30HX-MaxPerf') {
+foreach ($tn in 'CMP30HX-DisplayBootNext', 'CMP30HX-Gen3Speed', 'CMP30HX-BootHealth', 'CMP30HX-DumpResume', 'CMP30HX-MaxPerf') {
     & schtasks.exe /delete /tn $tn /f 2>$null | Out-Null
 }
-Say '[+] 已删除计划任务（存在则删）：CMP30HX-DisplayBootNext / CMP30HX-Gen3Speed / CMP30HX-BootHealth / CMP30HX-PowerLimit / CMP30HX-DumpResume / CMP30HX-MaxPerf'
+Say '[+] 已删除计划任务（存在则删）：CMP30HX-DisplayBootNext / CMP30HX-Gen3Speed / CMP30HX-DumpResume / CMP30HX-MaxPerf'
 $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
 if (Test-Path -LiteralPath $smi) { & $smi -rgc *> $null }
 

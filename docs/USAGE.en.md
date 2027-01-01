@@ -73,7 +73,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | Uninstall | GUI 恢复原状（卸载） or `CMP30HX-Setup.exe --uninstall [--yes]` (or `scripts\uninstall_display.ps1`) |
 | Clean old version / other tool leftovers | GUI 清理旧版, `Clean-Old.cmd` or `CMP30HX-Setup.exe --clean-old` (or `scripts\clean_old_tools.ps1`) |
 | Verify / benchmark / stress | `verify_display.ps1`; `python scripts\bench_gpu.py`; `python scripts\bench_gpu.py --stress 60 [--json]` |
-| Power / clocks | `scripts\power_mode.ps1 -Limit 125\|145` (saves `TargetLimitW` and registers SYSTEM task `CMP30HX-PowerLimit`, boot+45s runs `-Apply` to keep it, retries until the driver is ready) / `-Status` / `-Restore` (removes the task and restores the original limit); `scripts\performance_mode.ps1` (lock 1500–2100 MHz) |
+| Power / clocks | `scripts\power_mode.ps1 -Limit 125\|145` / `-Restore`; `scripts\performance_mode.ps1` (lock 1500–2100 MHz) |
 | Switch PCIe target | `scripts\set_pcie_gen.ps1 -Gen 2` / `-Gen 3` (Gen3 → Gen2 takes effect after reboot) |
 | Collect reports | GUI 收集报告 or `scripts\collect_reports.ps1` (Desktop `CMP30HX-报告包-*.zip`) |
 | Verify release | `Verify-Release.cmd` (against `SHA256SUMS.txt`) |
@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | `RMPcieLinkSpeed=0x80000009` (old Gen2 / Vietnamese Gen2 lock) | reported and corrected to `5` |
 | stale / high-risk keys | removes `DevicesConnected`, `RmDisableGsp`, `RmDisableDisplay`, `EdidLock`, `RmDisableSec2`, ... |
 | `vbios` override missing / different | rewritten from the installed file |
-| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` / `CMP30HX-PowerLimit` tasks | re-registered if missing, enabled if disabled (`PowerLimit` only when a `TargetLimitW` was saved); old Gen3 task gets the delayed-retry triggers and the wake-from-sleep trigger (`Power-Troubleshooter` event 1) |
+| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` tasks | re-registered if missing, enabled if disabled; old Gen3 task gets the delayed-retry triggers and the wake-from-sleep trigger (`Power-Troubleshooter` event 1) |
 | conflicting third-party tasks (Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal ...) | disabled (our tasks untouched) |
 | leftover firmware boot entries of other unlockers (e.g. `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`) | saved to `work\bcd-firmware-before-*.txt`, then deleted (keeps `CMP30HX NOFLR Display`, Windows Boot Manager) |
 | leftover ESP dirs (`\EFI\CMP30HX*`, `\EFI\30HXG3TEST`, `\EFI\CMPUNLOCKER` ...) | backed up to `work\backup\esp-leftover-*`, then removed |
@@ -137,7 +137,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 | `C:\ProgramData\cmp-display\30hx-display-override-final.rom` | generated display-tables override (written to registry `vbios`, never flashed) |
 | `C:\ProgramData\cmp-display\backup\reg-before-display.reg` | pre-install GPU registry backup |
 | `C:\ProgramData\cmp-display\power-before-unlock.json` | original Fast Startup / PCIe ASPM values |
-| `C:\ProgramData\cmp-display\power-limit-before.json` | original `OriginalLimitW` + boot target `TargetLimitW` (after `power_mode.ps1 -Limit`; removed by `-Restore`) |
+| `C:\ProgramData\cmp-display\power-limit-before.json` | original power limit (after using `power_mode.ps1`) |
 | `C:\ProgramData\cmp-display\gui-prefs.ini` | remembered GUI advanced options |
 | `C:\ProgramData\cmp-display\gen3-set.log` / `display-autostart.log` / `verify-last.txt` | Gen3 task, BootNext arming, verification log |
 | `C:\ProgramData\cmp-display\work\boot-health.log` | one health line per boot (EFI ran, `HANDOFF_READY`, display, link, SM, OK/CHECK) |
