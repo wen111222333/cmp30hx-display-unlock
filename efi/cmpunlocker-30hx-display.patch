@@ -279,7 +279,7 @@ index 0000000..86f2b86
 +    ok
 +}
 diff --git a/windows/efi-rust/app/src/fuse.rs b/windows/efi-rust/app/src/fuse.rs
-index 6338d26..5fe1e61 100644
+index 6338d26..dbb80d7 100644
 --- a/windows/efi-rust/app/src/fuse.rs
 +++ b/windows/efi-rust/app/src/fuse.rs
 @@ -107,6 +107,118 @@ pub fn capture_gates(mmio: &mut Mmio, profile: Profile) -> GateSnapshot {
@@ -473,11 +473,20 @@ index 6338d26..5fe1e61 100644
          report.result,
          report.lcap,
          report.lcap2,
-@@ -219,6 +361,7 @@ pub fn execute(
+@@ -219,6 +361,16 @@ pub fn execute(
          report.xp0,
          report.gpu_tls_set,
          report.port_tls_set,
 +        report.gen3_retrain_ok,
++    ))?;
++    output.write(format_args!(
++        "CMPUNLOCKER-GEN3LINK: gpu_tls2={:04x} gpu_lsta={:04x} gpu_lsta2={:04x} port_tls2={:04x} port_lsta={:04x} port_lsta2={:04x}\n",
++        report.retrain_gpu_tls2,
++        report.retrain_gpu_lsta,
++        report.retrain_gpu_lsta2,
++        report.retrain_port_tls2,
++        report.retrain_port_lsta,
++        report.retrain_port_lsta2,
      ))?;
      report.result.map_err(|_| Status::DEVICE_ERROR)
  }
@@ -898,7 +907,7 @@ index c424a0f..b767623 100644
      payload.map_iommu(iommu, false)?;
      io.flush();
 diff --git a/windows/efi-rust/core/src/fuse.rs b/windows/efi-rust/core/src/fuse.rs
-index 331cb40..b84fc84 100644
+index 331cb40..680ca07 100644
 --- a/windows/efi-rust/core/src/fuse.rs
 +++ b/windows/efi-rust/core/src/fuse.rs
 @@ -57,6 +57,11 @@ pub const FUSE_CTRL_OPT_TPC_GPC0: u32 = 0x0002_1838;
@@ -1010,43 +1019,148 @@ index 331cb40..b84fc84 100644
      Some(reports)
  }
  
-@@ -527,6 +587,7 @@ pub struct Report {
+@@ -527,6 +587,13 @@ pub struct Report {
      pub xp0: u32,
      pub gpu_tls_set: bool,
      pub port_tls_set: bool,
 +    pub gen3_retrain_ok: bool,
++    pub retrain_port_tls2: u32,
++    pub retrain_port_lsta: u32,
++    pub retrain_port_lsta2: u32,
++    pub retrain_gpu_tls2: u32,
++    pub retrain_gpu_lsta: u32,
++    pub retrain_gpu_lsta2: u32,
      pub gates: [GateReport; GATE_COUNT],
      pub display: DisplayProbeReport,
  }
-@@ -613,6 +674,35 @@ fn seed_tls_gen3(io: &mut impl Io, device: Device, cap: u8, require_port_gen3: b
+@@ -613,6 +680,134 @@ fn seed_tls_gen3(io: &mut impl Io, device: Device, cap: u8, require_port_gen3: b
      io.config_write16(device, cap + 0x30, wanted)
  }
  
-+/// Trigger a PCIe link retrain (Link Control Retrain Link bit) and poll Link
-+/// Status until the link reaches Gen3 (speed >= 3).  Target Link Speed (TLS=3)
-+/// must already be programmed on both ends.  Best-effort: on timeout the link
-+/// stays at whatever speed it trained to and Windows RM fallback still applies.
-+fn retrain_gen3(io: &mut impl Io, device: Device, cap: u8) -> bool {
-+    let lcap = io.config_read(device, cap + 0x0c);
++fn link_diag(io: &mut impl Io, device: Device, cap: u8) -> (u32, u32, u32) {
++    let ctl2 = io.config_read(device, cap + 0x30);
++    let link = io.config_read(device, cap + 0x10);
++    if ctl2 == u32::MAX || link == u32::MAX {
++        return (0, 0, 0);
++    }
++    (
++        ctl2 & 0xffff,
++        (link >> 16) & 0xffff,
++        (ctl2 >> 16) & 0xffff,
++    )
++}
++
++fn read_lsta(io: &mut impl Io, device: Device, cap: u8) -> Option<u16> {
++    let dw = io.config_read(device, cap + 0x10);
++    if dw == u32::MAX {
++        None
++    } else {
++        Some(((dw >> 16) & 0xffff) as u16)
++    }
++}
++
++/// Both ends report speed Gen3 and Link Training=0.  Do not require DLLLA:
++/// some root ports/EFI firmware leave LnkSta bit 13 clear even while the link
++/// is carrying PCIe traffic, which made the old retrain loop always time out.
++fn gen3_link_ready(
++    io: &mut impl Io,
++    gpu: Device,
++    gpu_cap: u8,
++    port: Device,
++    port_cap: u8,
++) -> bool {
++    let g = match read_lsta(io, gpu, gpu_cap) {
++        Some(v) => v,
++        None => return false,
++    };
++    let p = match read_lsta(io, port, port_cap) {
++        Some(v) => v,
++        None => return false,
++    };
++    (g & 0xf) >= 3
++        && (p & 0xf) >= 3
++        && (g & 0x0800) == 0
++        && (p & 0x0800) == 0
++}
++
++/// Trigger a link retrain from the upstream root port only (as the proven
++/// Windows/Linux RM helpers do) and wait until both the GPU and root port
++/// report Gen3 with Link Training=0.  Other LnkCtl fields are preserved; the
++/// trigger is retried up to 3 times with a fresh edge.  Target Link Speed
++/// (TLS=3) must already be programmed on the trigger device.  Best-effort:
++/// on timeout the Windows RM task remains the fallback.
++fn retrain_gen3(
++    io: &mut impl Io,
++    trigger: Device,
++    trigger_cap: u8,
++    peer: Device,
++    peer_cap: u8,
++) -> bool {
++    let lcap = io.config_read(trigger, trigger_cap + 0x0c);
 +    if lcap == u32::MAX || (lcap & 0xf) < 3 {
 +        return false;
 +    }
-+    let dw = io.config_read(device, cap + 0x10);
-+    if dw == u32::MAX {
++    let ctl2_dw = io.config_read(trigger, trigger_cap + 0x30);
++    if ctl2_dw == u32::MAX {
 +        return false;
 +    }
-+    let ctl = (dw & 0xffff) as u16;
-+    io.config_write16(device, cap + 0x10, ctl | 0x0020);
-+    for _ in 0..60 {
++    let old = ctl2_dw as u16;
++    if old & 0x410 != 0 {
++        return false;
++    }
++    if (old & 0xf) != 3 {
++        io.config_write16(trigger, trigger_cap + 0x30, (old & !0xf) | 3);
++        io.delay_us(2_000);
++        let now = io.config_read(trigger, trigger_cap + 0x30);
++        if now == u32::MAX || (now as u16 & 0xf) != 3 {
++            return false;
++        }
++    }
++    // Give the link a short moment to finish any training already in flight.
++    for _ in 0..20 {
++        if let (Some(g), Some(p)) = (
++            read_lsta(io, peer, peer_cap),
++            read_lsta(io, trigger, trigger_cap),
++        ) {
++            if (g & 0x0800) == 0 && (p & 0x0800) == 0 {
++                break;
++            }
++        }
 +        io.delay_us(10_000);
-+        let now = io.config_read(device, cap + 0x10);
-+        if now == u32::MAX {
-+            continue;
++    }
++    for _attempt in 0..3 {
++        let cur = io.config_read(trigger, trigger_cap + 0x10);
++        if cur == u32::MAX {
++            break;
 +        }
-+        let sta = ((now >> 16) & 0xffff) as u16;
-+        if (sta & 0xf) >= 3 {
-+            return true;
++        let ctl = (cur & 0xffff) as u16;
++        // Clear a stale Retrain Link bit first so setting it is an edge.
++        if ctl & 0x0020 != 0 {
++            io.config_write16(trigger, trigger_cap + 0x10, ctl & !0x0020);
++            io.delay_us(1_000);
 +        }
++        let cur = io.config_read(trigger, trigger_cap + 0x10);
++        if cur == u32::MAX {
++            break;
++        }
++        let ctl = (cur & 0xffff) as u16;
++        io.config_write16(trigger, trigger_cap + 0x10, ctl | 0x0020);
++        io.delay_us(1_000);
++        for _ in 0..150 {
++            io.delay_us(10_000);
++            if gen3_link_ready(io, peer, peer_cap, trigger, trigger_cap) {
++                return true;
++            }
++        }
++        let cur = io.config_read(trigger, trigger_cap + 0x10);
++        if cur != u32::MAX {
++            io.config_write16(
++                trigger,
++                trigger_cap + 0x10,
++                (cur & 0xffff) as u16 & !0x0020,
++            );
++        }
++        io.delay_us(100_000);
 +    }
 +    false
 +}
@@ -1054,7 +1168,7 @@ index 331cb40..b84fc84 100644
  fn check_native_full(io: &mut impl ReadIo) -> Result<(), Error> {
      if !bar_ready(io.mmio_read(0)) {
          return Err(Error::NativeState);
-@@ -645,6 +735,21 @@ pub fn run(
+@@ -645,6 +840,21 @@ pub fn run(
      snapshot: &GateSnapshot,
      shadows: &mut [u32; FUSE_SHADOW_COUNT],
      devid_swap: bool,
@@ -1076,15 +1190,21 @@ index 331cb40..b84fc84 100644
  ) -> Report {
      let mut report = Report {
          result: Ok(()),
-@@ -670,6 +775,7 @@ pub fn run(
+@@ -670,6 +880,13 @@ pub fn run(
          xp0: 0,
          gpu_tls_set: false,
          port_tls_set: false,
 +        gen3_retrain_ok: false,
++        retrain_port_tls2: 0,
++        retrain_port_lsta: 0,
++        retrain_port_lsta2: 0,
++        retrain_gpu_tls2: 0,
++        retrain_gpu_lsta: 0,
++        retrain_gpu_lsta2: 0,
          gates: [GateReport {
              before: 0,
              post: 0,
-@@ -680,9 +786,18 @@ pub fn run(
+@@ -680,9 +897,18 @@ pub fn run(
          display: DisplayProbeReport::default(),
      };
  
@@ -1106,7 +1226,7 @@ index 331cb40..b84fc84 100644
      report.gates = gates;
      if report.display.ran {
          report.display.post_gates = display::capture(io);
-@@ -713,7 +828,7 @@ pub fn run(
+@@ -713,7 +939,7 @@ pub fn run(
      report.lcap2 = io.mmio_read(XVE_LINK_CAP2);
      report.vsec = io.mmio_read(XVE_VSEC_DEVICE);
      report.xp0 = io.mmio_read(XP3G_STATUS0);
@@ -1115,7 +1235,7 @@ index 331cb40..b84fc84 100644
      {
          report.result = Err(Error::CapabilityNotPersistent);
          return report;
-@@ -733,8 +848,11 @@ fn execute_body(
+@@ -733,8 +959,11 @@ fn execute_body(
      io: &mut impl Io,
      shadows: &mut [u32; FUSE_SHADOW_COUNT],
      devid_swap: bool,
@@ -1127,7 +1247,7 @@ index 331cb40..b84fc84 100644
  ) -> Result<(), Error> {
      const TPC_REGS: [(u32, u32, u32, u32, u32); TU106_GPC_COUNT] = [
          (
-@@ -766,11 +884,12 @@ fn execute_body(
+@@ -766,11 +995,12 @@ fn execute_body(
      report.wdata = wdata;
  
      if !bar_ready(io.mmio_read(0))
@@ -1141,7 +1261,7 @@ index 331cb40..b84fc84 100644
              .all(|g| gate_open(io.mmio_read(g.addr)))
          || poison(ctrl)
          || (ctrl & FUSE_CTRL_STATE_MASK) != FUSE_CTRL_STATE_IDLE
-@@ -803,6 +922,13 @@ fn execute_body(
+@@ -803,6 +1033,13 @@ fn execute_body(
              || off == FUSE_OPT_TPC_GPC0_DISABLE
              || off == FUSE_OPT_TPC_GPC1_DISABLE
              || off == FUSE_OPT_TPC_GPC2_DISABLE
@@ -1155,7 +1275,7 @@ index 331cb40..b84fc84 100644
              || (devid_swap
                  && (off == FUSE_OPT_DEVID_SW_OVR_DIS
                      || off == FUSE_OPT_PCIE_DEVIDA
-@@ -830,21 +956,32 @@ fn execute_body(
+@@ -830,21 +1067,32 @@ fn execute_body(
      for index in 0..FUSE_OPT_SM_SPEED_SELECT_COUNT as u32 {
          io.mmio_write(FUSE_OPT_SM_SPEED_SELECT_START + index * 4, 0);
      }
@@ -1202,7 +1322,7 @@ index 331cb40..b84fc84 100644
          }
      }
      io.delay_us(100);
-@@ -921,12 +1058,21 @@ fn execute_body(
+@@ -921,12 +1169,21 @@ fn execute_body(
          return Err(Error::ShadowVerify);
      }
  
@@ -1226,7 +1346,7 @@ index 331cb40..b84fc84 100644
              || io.config_read(Device::Gpu, 0) != xve_id
          {
              return Err(Error::ShadowVerify);
-@@ -937,36 +1083,57 @@ fn execute_body(
+@@ -937,36 +1194,72 @@ fn execute_body(
          display::run(io, &mut report.display)?;
      }
  
@@ -1285,10 +1405,11 @@ index 331cb40..b84fc84 100644
 +        io.mmio_write(XP_PL_CYA0, cya & !((1 << 2) | (1 << 3)));
 +        io.mmio_write(XP_LINK_CFG0, (cfg & !0x000c_0000) | 0x000c_0000);
 +        io.mmio_write(XP_PL_LINK_RATE, (pl & !0x0006_0000) | 0x0006_0000);
-+        io.delay_us(200);
++        io.delay_us(50_000);
 +
-+        if let Some(gpu_cap) = pcie_cap_offset(io, Device::Gpu) {
-+            report.gpu_tls_set = seed_tls_gen3(io, Device::Gpu, gpu_cap, false);
++        let gpu_cap = pcie_cap_offset(io, Device::Gpu);
++        if let Some(cap) = gpu_cap {
++            report.gpu_tls_set = seed_tls_gen3(io, Device::Gpu, cap, false);
 +        }
 +        // Discovery runs after the swap. Only the exact ID selected for this
 +        // boot may identify the endpoint on the original CMP bus.
@@ -1297,19 +1418,33 @@ index 331cb40..b84fc84 100644
 +        } else {
 +            io.config_read(Device::Gpu, 0)
 +        };
++        let mut port_info: Option<(Device, u8)> = None;
 +        if let Ok(port) = pcie::discover(io, expected_id) {
 +            let port_dev = Device::Port(port.bridge);
 +            if let Some(port_cap) = pcie_cap_offset(io, port_dev) {
++                port_info = Some((port_dev, port_cap));
 +                report.port_tls_set = seed_tls_gen3(io, port_dev, port_cap, true);
-+                if report.port_tls_set {
-+                    report.gen3_retrain_ok = retrain_gen3(io, port_dev, port_cap);
-+                }
-+                if !report.gen3_retrain_ok {
-+                    if let Some(gpu_cap) = pcie_cap_offset(io, Device::Gpu) {
-+                        report.gen3_retrain_ok = retrain_gen3(io, Device::Gpu, gpu_cap);
-+                    }
-+                }
 +            }
++        }
++        // Trigger only the upstream root port, preserving the other LnkCtl
++        // bits; success is verified on both the GPU and root port.
++        if let (Some(cap), Some((port_dev, port_cap))) = (gpu_cap, port_info) {
++            if report.gpu_tls_set && report.port_tls_set {
++                report.gen3_retrain_ok =
++                    retrain_gen3(io, port_dev, port_cap, Device::Gpu, cap);
++            }
++        }
++        if let Some(cap) = gpu_cap {
++            let (tls2, lsta, lsta2) = link_diag(io, Device::Gpu, cap);
++            report.retrain_gpu_tls2 = tls2;
++            report.retrain_gpu_lsta = lsta;
++            report.retrain_gpu_lsta2 = lsta2;
++        }
++        if let Some((port_dev, port_cap)) = port_info {
++            let (tls2, lsta, lsta2) = link_diag(io, port_dev, port_cap);
++            report.retrain_port_tls2 = tls2;
++            report.retrain_port_lsta = lsta;
++            report.retrain_port_lsta2 = lsta2;
          }
      }
      Ok(())

@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | `RMPcieLinkSpeed=0x80000009`（旧 Gen2 方案 / 越南 Gen2 锁速） | 提示并纠正为 `5` |
 | 残留旧键 / 高危键 | 删除 `DevicesConnected`、`RmDisableGsp`、`RmDisableDisplay`、`EdidLock` 及 `RmDisableSec2` 等 |
 | `vbios` 覆盖缺失或不一致 | 按安装文件重写 |
-| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` / `CMP30HX-PowerLimit` 任务 | 缺失重注册、禁用启用（`PowerLimit` 仅在已保存 `TargetLimitW` 时注册）；旧 Gen3 任务补齐延迟重试与睡眠唤醒触发器（`Power-Troubleshooter` 事件 1） |
+| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` / `CMP30HX-PowerLimit` 任务 | 缺失重注册、禁用启用（`PowerLimit` 仅在已保存 `TargetLimitW` 时注册）；旧 Gen3 任务补齐 6 个触发器（开机 0/10/45s、登录 5/60s、睡眠唤醒 `Power-Troubleshooter` 事件 1） |
 | 冲突第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等） | 禁用（不动本仓库任务） |
 | 其它解锁工具残留固件项（如 `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`） | 先把列表存到 `work\bcd-firmware-before-*.txt` 再删除（保留 `CMP30HX NOFLR Display`、Windows Boot Manager） |
 | 其它解锁工具残留 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等） | 备份到 `work\backup\esp-leftover-*\` 后移除 |
@@ -159,7 +159,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 - `nvidia-smi` 的 `PCIe Generation Current: 1` 在这张卡 / 驱动上是误导显示，以 `verify_display.ps1` 带宽或 `CMP30HX-Gen3Set.exe --status` 为准。
 - 注册表不要设置 `RmDisableSec2` / `RMDisableAcr` / `RmAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp`（测试中曾导致蓝屏循环）。
 - 如果机器上装过 `ngthaihoc/CMP30HXmodtoGEN2` 等 Gen2 方案，其任务可能把链路锁回 Gen2（`RMPcieLinkSpeed=0x80000009`），建议先卸载或停用（`Check-And-Fix` 会纠正并提示）。
-- 安装器默认关闭快速启动与 PCIe ASPM，只减少 Gen3 掉速，不改变硬件能力上限；`CMP30HX-Gen3Speed` 的 5 个触发器重叠时按默认 IgnoreNew 策略跳过。
+- 安装器默认关闭快速启动与 PCIe ASPM，只减少 Gen3 掉速，不改变硬件能力上限；`CMP30HX-Gen3Speed` 的 6 个触发器（开机 0/10/45s、登录 5/60s、睡眠唤醒）重叠时按 IgnoreNew 策略跳过；`Gen3Set` 启动后前 20 秒每 200ms 重试（20–45 秒每 500ms，之后每 1 秒），驱动一就绪就立即切换。
 - 资料 / 证据不足的结论均标为“可能”；完整证据与实验记录见 [`FINDINGS.md`](FINDINGS.md)。
 
 ## 8. 与其它 30HX 工具的关系

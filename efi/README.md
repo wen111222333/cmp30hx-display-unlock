@@ -41,12 +41,16 @@ path:
   `\EFI\30HX\BOOTX64.EFI` (stage 1) and `\EFI\30HX\DISPLAY.EFI` (stage 2).
   With `CMP40HX_EFI_GEN3_V1=1`, `BOOTX64.EFI` selects the 4-gate payload, runs
   the upstream Gen3 policy/TLS host stage (XVE/XP3G/XP_PL policy, GPU +
-  root-port `LnkCtl2.TLS=3`), then triggers a root-port Link Control retrain
-  (Retrain Link bit, falling back to the GPU) and polls Link Status for up to
-  ~0.6 s waiting for Gen3 (`CMPUNLOCKER-FUSE: RESULT ... retrain=true/false`).
-  The retrain is best-effort: on the H81 test box both stages logged
-  `retrain=false` and the link was still trained to Gen3 later by the Windows
-  RM task. It skips the display stage and the host handoff cleanup, then runs
+  root-port `LnkCtl2.TLS=3`), then triggers a root-port-only Link Control
+  retrain (preserving the other LnkCtl bits, fresh edge, up to 3 attempts x
+  1.5 s) and waits until **both** GPU and root port report speed Gen3 with
+  Link Training=0 (`CMPUNLOCKER-FUSE: RESULT ... retrain=true/false`). It no
+  longer requires DLLLA (LnkSta bit 13) because some firmware leaves it clear
+  in EFI. Tested on 2027-01-02: both stages still logged `retrain=false` with
+  `gpu_lsta=1101 port_lsta=5101` (link still Gen1 at EFI handoff), so on the
+  H81 test box the EFI cannot train the link before the Windows driver/RM; the
+  Windows task remains the actual trainer (Gen3 x16 after the task ran). It
+  skips the display stage and the host handoff cleanup, then runs
   `flr::post_boot_flr`
   (`CMPUNLOCKER-FLR: POST_GEN3 Ok`), and chains to `\EFI\30HX\DISPLAY.EFI`
   (log `CMPUNLOCKER-GEN3STAGE: READY Full`, **not** `HANDOFF_READY`).
@@ -176,8 +180,8 @@ the v1.0.7 single-stage build was 545,792 bytes / `F3132B44...`; the PE header
 timestamp/build-id bytes differ slightly between rebuilds, so the hash may
 differ while the code is identical).
 
-Patch: `efi/cmpunlocker-30hx-display.patch` (83,743 bytes, sha256
-`99a8140ffa457bea8fa166624ff80c6033aedd8e4bff94319d9ca5e70a171d8d`) applied on
+Patch: `efi/cmpunlocker-30hx-display.patch` (88,322 bytes, sha256
+`52d05be8ec3495a8462a4dfe83fe78e4bb5aa1841cc8f7fd1d60e3c7924b126e`) applied on
 a clean `01f0bf6e` checkout via `git apply`, with the three binary inputs from
 section 2 and the build above. The earlier non-optional build was 544,256 bytes
 (`15E8AC36…`); the current patch adds the `\EFI\40HX\TPC.CFG` core-unlock

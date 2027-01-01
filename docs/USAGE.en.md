@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | `RMPcieLinkSpeed=0x80000009` (old Gen2 / Vietnamese Gen2 lock) | reported and corrected to `5` |
 | stale / high-risk keys | removes `DevicesConnected`, `RmDisableGsp`, `RmDisableDisplay`, `EdidLock`, `RmDisableSec2`, ... |
 | `vbios` override missing / different | rewritten from the installed file |
-| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` / `CMP30HX-PowerLimit` tasks | re-registered if missing, enabled if disabled (`PowerLimit` only when a `TargetLimitW` was saved); old Gen3 task gets the delayed-retry triggers and the wake-from-sleep trigger (`Power-Troubleshooter` event 1) |
+| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` / `CMP30HX-PowerLimit` tasks | re-registered if missing, enabled if disabled (`PowerLimit` only when a `TargetLimitW` was saved); old Gen3 task gets the 6 triggers (boot 0/10/45s, logon 5/60s, wake-from-sleep `Power-Troubleshooter` event 1) |
 | conflicting third-party tasks (Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal ...) | disabled (our tasks untouched) |
 | leftover firmware boot entries of other unlockers (e.g. `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`) | saved to `work\bcd-firmware-before-*.txt`, then deleted (keeps `CMP30HX NOFLR Display`, Windows Boot Manager) |
 | leftover ESP dirs (`\EFI\CMP30HX*`, `\EFI\30HXG3TEST`, `\EFI\CMPUNLOCKER` ...) | backed up to `work\backup\esp-leftover-*`, then removed |
@@ -159,7 +159,7 @@ System / UEFI or Legacy / Secure Boot / `powercfg /a`, Fast Startup & PCIe ASPM,
 - `nvidia-smi`'s `PCIe Generation Current: 1` is misleading on this card / driver; trust `verify_display.ps1` bandwidth or `CMP30HX-Gen3Set.exe --status`.
 - Do not set `RmDisableSec2` / `RMDisableAcr` / `RMAllowPrivSecDisabled` / `RmDisableFsp` / `RmDisableGsp` (caused BSOD loops in testing).
 - If `ngthaihoc/CMP30HXmodtoGEN2` was installed, its task may lock the link back to Gen2 (`RMPcieLinkSpeed=0x80000009`) — uninstall / disable it (`Check-And-Fix` corrects and warns).
-- The installer disables Fast Startup and PCIe ASPM by default only to reduce Gen3 speed drops; it does not change hardware capability. Overlapping Gen3 task runs are skipped (IgnoreNew).
+- The installer disables Fast Startup and PCIe ASPM by default only to reduce Gen3 speed drops; it does not change hardware capability. Overlapping `CMP30HX-Gen3Speed` runs are skipped (IgnoreNew); its 6 triggers are boot 0/10/45s, logon 5/60s and wake-from-sleep, and `Gen3Set` retries every 200 ms for the first 20 s (500 ms up to 45 s, then 1 s) so it switches as soon as the driver is ready.
 - Claims with limited evidence are marked "may / possibly"; see [`FINDINGS.md`](FINDINGS.md).
 
 ## 8. Relation to other 30HX tools

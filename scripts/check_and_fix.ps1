@@ -487,12 +487,13 @@ try {
     } elseif (-not $t) {
         $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
         $t1 = New-ScheduledTaskTrigger -AtStartup
-        $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
-        $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
-        $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
-        $trg5 = @($t1, $t2, $t3, $t4); if ($gen3Wake) { $trg5 += $gen3Wake }
+        $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT10S'
+        $t3 = New-ScheduledTaskTrigger -AtStartup; $t3.Delay = 'PT45S'
+        $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT5S'
+        $t5 = New-ScheduledTaskTrigger -AtLogOn; $t5.Delay = 'PT60S'
+        $trg5 = @($t1, $t2, $t3, $t4, $t5); if ($gen3Wake) { $trg5 += $gen3Wake }
         Register-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -Trigger $trg5 -Principal $principal -Settings $settings -Force -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3; falls back to Gen2)' | Out-Null
-        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2 + 延迟重试触发器 + 唤醒重训）'
+        Fixed '重新注册计划任务 CMP30HX-Gen3Speed（含 --fallback-gen2 + 6 个触发器：开机 0/10/45s、登录 5/60s、唤醒重训）'
     } elseif ($t.State -eq 'Disabled') {
         Enable-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -ErrorAction SilentlyContinue | Out-Null; Fixed '重新启用计划任务 CMP30HX-Gen3Speed'
     } else {
@@ -503,20 +504,24 @@ try {
             $a = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
             try { Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Action $a -ErrorAction Stop | Out-Null; Fixed '更新 CMP30HX-Gen3Speed 任务参数：Gen3 不行时自动回退 Gen2（--fallback-gen2）' } catch { Manual ('更新 CMP30HX-Gen3Speed 任务参数失败: ' + $_.Exception.Message) }
         } else { Info 'CMP30HX-Gen3Speed: 已注册且启用（正常）' }
-        # Ensure the delayed retry triggers exist (boot+45s / logon+60s; older installs only had boot + logon+15s).
+        # Ensure the fast/slow retry triggers exist (boot 0/10/45s, logon 5/60s, wake).
+        # Older installs had boot+45s and logon+15s/60s only.
         try {
             $delays = @($t.Triggers | ForEach-Object { try { [string]$_.Delay } catch { '' } })
+            $has10 = ($delays -contains 'PT10S')
             $has45 = ($delays -contains 'PT45S')
+            $has5 = ($delays -contains 'PT5S')
             $has60 = ($delays -contains 'PT60S') -or ($delays -contains 'PT1M')
             $hasWake = (@($t.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskEventTrigger' }).Count -gt 0)
-            if ((-not $has45) -or (-not $has60) -or (-not $hasWake)) {
+            if ((-not $has10) -or (-not $has45) -or (-not $has5) -or (-not $has60) -or (-not $hasWake)) {
                 $t1 = New-ScheduledTaskTrigger -AtStartup
-                $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT45S'
-                $t3 = New-ScheduledTaskTrigger -AtLogOn; $t3.Delay = 'PT15S'
-                $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT60S'
-                $trg6 = @($t1, $t2, $t3, $t4); if ($gen3Wake) { $trg6 += $gen3Wake }
+                $t2 = New-ScheduledTaskTrigger -AtStartup; $t2.Delay = 'PT10S'
+                $t3 = New-ScheduledTaskTrigger -AtStartup; $t3.Delay = 'PT45S'
+                $t4 = New-ScheduledTaskTrigger -AtLogOn; $t4.Delay = 'PT5S'
+                $t5 = New-ScheduledTaskTrigger -AtLogOn; $t5.Delay = 'PT60S'
+                $trg6 = @($t1, $t2, $t3, $t4, $t5); if ($gen3Wake) { $trg6 += $gen3Wake }
                 Set-ScheduledTask -TaskName 'CMP30HX-Gen3Speed' -Trigger $trg6 -ErrorAction Stop | Out-Null
-                Fixed '更新 CMP30HX-Gen3Speed 触发器：延迟重试（开机+45s、登录+60s）+ 睡眠唤醒后重训'
+                Fixed '更新 CMP30HX-Gen3Speed 触发器：开机 0/10/45s + 登录 5/60s + 睡眠唤醒后重训（6 个）'
             }
         } catch { }
     }

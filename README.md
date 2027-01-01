@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 |---|---|
 | 显示解锁（DP / DVI，核心） | EFI 打开显示引擎与显示熔丝影子，Windows 用 `vbios` 注册表覆盖补回显示表；DP（J1）实测点亮，DVI（J5）未接屏实测 |
 | 多品牌 VBIOS（核心） | 按结构自动适配：ASUS `90.16.58.00.21` 完整实测；**七彩虹 30HX（`90.16.58.00.27`）已用实卡原厂 ROM 验证 VBIOS 补丁**（同一布局、77 处编辑、输出 hash 与实机生成一致；该卡 DP 点亮待接屏确认）；安装器自动抓取本卡 VBIOS；缺锚点时 `--diagnose` 输出锚点信息再补适配 |
-| PCIe Gen3（两级 EFI，默认开） | EFI 阶段打开 Gen3 能力 + Windows 任务 `CMP30HX-Gen3Speed` 训练链路（5 个触发器，含睡眠唤醒后重训；失败回退 Gen2） |
+| PCIe Gen3（两级 EFI，默认开） | EFI 阶段打开 Gen3 能力 + Windows 任务 `CMP30HX-Gen3Speed` 训练链路（先 `SET(2)` 再 `SET(3)` 分步训练；6 个触发器：开机 0/10/45s、登录 5/60s、睡眠唤醒；启动初期每 200ms 重试，失败回退 Gen2） |
 | Gen3 稳定性 | 默认关闭快速启动与 PCIe ASPM（原值保存，卸载恢复）；每次开机写 `work\boot-health.log` 健康记录 |
 | TPC/SM 开核（可选，默认关） | 勾选或 `-TpcUnlock` 才把 22 SM 解到 24 SM |
 | ReBAR 8 GiB（可选，默认关，实验性） | 需要 BIOS Above 4G Decoding + 空闲 8 GiB MMIO，否则 EFI 跳过；本机未验证生效 |
@@ -85,7 +85,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 ## 重要说明
 
 - 显示解锁端到端仅在 ASUS CMP 30HX（`90.16.58.00.21`）+ RainCandy 621.72 修改版驱动 + 微星 H81M-E33 上完整实测；**七彩虹 30HX（`90.16.58.00.27`）的 VBIOS 补丁已用其实卡导出的原厂 ROM 验证**（布局相同，77 处编辑、0 warning，输出 hash 与实机生成的文件一致），但该机当时未接显示器 / EDID，DP 点亮与其它品牌 / 主板 / 驱动组合仍需自行验证。
-- EFI Gen3 的 Retrain 位轮询在本机 `retrain=false`，**实际链路训练由 Windows 任务完成**（约 7–9 秒）；RM 只报 Gen1/Gen2 的板子（X99）效果未实测；ReBAR 8 GiB 生效、Secure Boot 开启 + 自签、硬件编解码、DVI 均未实测。
+- EFI Gen3 的 Retrain 在本机两阶段仍为 `retrain=false`，**实际链路训练由 Windows 任务完成**：先 `SET(2)` 再 `SET(3)` 分步训练，启动前 20 秒每 200ms 重试；2027-01-02 实测开机任务 attempt 1 成功到 Gen3 x16。X99 后续报告也已出现 Gen3 x16，但 DP 仍需接显示器 / 欺骗器确认；ReBAR 8 GiB 生效、Secure Boot 开启 + 自签、硬件编解码、DVI 均未实测。
 - VBIOS 完整覆盖 `585ecb87…`（显示表 + DP `before_lt` + PROG/P-State，与零售 ASUS GTX 1660 Super 一致）是**默认构建输出**，在测试机 2560×1440@179 Hz 短时实测基本不闪、无 TDR；零售 GTX 1660 Ti 的 `P-State[6]` 7 字节差异会导致 30HX Code 43，不要套用。需要保守回退时用 `--display-only` 生成只补显示表的 `8e958d28…`。145 W 功耗墙可在 GUI 高级选项勾选（`--power145` / `-PowerLimit145`，默认关=原厂 125 W；勾选后立即应用并注册 `CMP30HX-PowerLimit` 开机任务，取消勾选会还原 125 W）。
 - 不要同时混装其它 30HX 解锁工具（rommel v1.1、Asus v2.3、`CMP30HXmodtoGEN2` 等）；装过旧版或其它工具时，先点 GUI「清理旧版」（或运行 `Clean-Old.cmd`）清理残留再全新安装 / 重装；证据不足的结论已标为“可能”。
 

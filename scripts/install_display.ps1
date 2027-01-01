@@ -280,12 +280,16 @@ if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
     # is Gen2-limited, CMP30HX-Gen3Set.exe fails fast with a clear message in
     # gen3-set.log; a link that came up at Gen2 is bounced via Gen1 first.
     $gen3Action = New-ScheduledTaskAction -Execute $gen3Exe -Argument '--gen 3 --wait 120 --fallback-gen2'
-    # Four triggers (same action/args): boot, boot+45s delayed retry, logon+15s
-    # and logon+60s delayed retry, so a slow boot or a link drop after logon still
-    # gets another chance (default MultipleInstances=IgnoreNew skips overlapping runs).
+    # Six triggers (same action/args): boot, boot+10s early safety net, boot+45s,
+    # logon+5s, logon+60s and wake-from-sleep, so a slow boot or a link drop after
+    # logon still gets another chance.  CMP30HX-Gen3Set.exe itself polls every
+    # 200 ms during the first 20 s after it starts, so the normal boot succeeds as
+    # soon as the driver/RM appears; the extra triggers only cover missed runs
+    # (overlapping runs are skipped by MultipleInstances=IgnoreNew).
     $gen3Trigger = New-ScheduledTaskTrigger -AtStartup
+    $gen3TriggerEarly = New-ScheduledTaskTrigger -AtStartup; $gen3TriggerEarly.Delay = 'PT10S'
     $gen3Trigger2 = New-ScheduledTaskTrigger -AtStartup; $gen3Trigger2.Delay = 'PT45S'
-    $gen3Logon = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon.Delay = 'PT15S'
+    $gen3Logon = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon.Delay = 'PT5S'
     $gen3Logon2 = New-ScheduledTaskTrigger -AtLogOn; $gen3Logon2.Delay = 'PT60S'
     # Wake-from-sleep/hibernate retry: Power-Troubleshooter event 1 (System log)
     $gen3WakeSub = '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Power-Troubleshooter"] and EventID=1]]</Select></Query></QueryList>'
@@ -293,8 +297,8 @@ if ((Test-Path -LiteralPath $gen3Src) -and (Test-Path -LiteralPath $csc)) {
     # Register-ScheduledTask requires the base MSFT_TaskTrigger PSTypeName on the event trigger too
     $gen3Wake.PSObject.TypeNames.Insert(0, 'Microsoft.Management.Infrastructure.CimInstance#MSFT_TaskTrigger')
     $gen3Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3Trigger2, $gen3Logon, $gen3Logon2, $gen3Wake) -Principal $gen3Principal -Settings $gen3Settings -Force `
+    $gen3Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    Register-ScheduledTask -TaskName $gen3Task -Action $gen3Action -Trigger @($gen3Trigger, $gen3TriggerEarly, $gen3Trigger2, $gen3Logon, $gen3Logon2, $gen3Wake) -Principal $gen3Principal -Settings $gen3Settings -Force `
         -Description 'CMP 30HX PCIe Gen3 link setter (RM BUS_SET_PCIE_SPEED 3)' | Out-Null
     Write-Host "[+] scheduled task registered: $gen3Task"
 } else {

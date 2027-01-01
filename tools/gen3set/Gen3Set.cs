@@ -16,7 +16,9 @@
 //
 // Robustness:
 //  * retries until `--wait` seconds have elapsed (driver/RM not ready yet on a
-//    slow boot, GPU not yet attached, ...);
+//    slow boot, GPU not yet attached, ...); the retry interval is adaptive:
+//    200 ms for the first 20 s (catch the driver as soon as it appears),
+//    500 ms up to 45 s, then 1 s for slow boots;
 //  * if the link came up at Gen2 and the first SET(3) does not reach Gen3,
 //    bounces through Gen1 (SET(1)) and asks for Gen3 again; if that still
 //    fails the original Gen2 speed is restored;
@@ -468,17 +470,30 @@ static class Gen3Set
                             byte[] setBuf = new byte[4];
                             Put32(setBuf, 0, targetGen);
                             uint setSt;
+                            string stage = "";
+                            if (targetGen == 3 && link.CurSpeed == 1)
+                            {
+                                // Step through Gen2 first (same order as the proven
+                                // 40HX Gen3 helper); direct Gen1->Gen3 requests are
+                                // more likely to be answered with transient 0x56.
+                                byte[] midBuf = new byte[4];
+                                Put32(midBuf, 0, 2);
+                                uint midSt;
+                                s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, midBuf, out midSt);
+                                Thread.Sleep(150);
+                                stage = string.Format(" [stage Gen2 status=0x{0:x}]", midSt);
+                            }
                             s.Control(hSub, CMD_BUS_SET_PCIE_SPEED, setBuf, out setSt);
                             Thread.Sleep(200);
                             RmLink after;
                             bool okQ = QueryLink(s, hSub, out after);
                             string bounce = "";
                             bool reached = okQ && AtTarget(targetGen, after.CurSpeed);
-                            if (!reached && targetGen == 3 && link.CurSpeed == 2)
+                            if (!reached && targetGen == 3 && (link.CurSpeed == 2 || (okQ && after != null && after.CurSpeed == 2)))
                             {
-                                // Link came up at Gen2 (e.g. after a warm reset); RM can
-                                // reject Gen3 with 0x40 or leave it at Gen2.  Bounce
-                                // through Gen1 first, then ask for Gen3 again.
+                                // Link is at Gen2 (before or after the staged request);
+                                // RM can reject Gen3 with 0x40 or leave it at Gen2.
+                                // Bounce through Gen1 first, then ask for Gen3 again.
                                 byte[] b1 = new byte[4];
                                 Put32(b1, 0, 1);
                                 uint st1;
@@ -501,8 +516,8 @@ static class Gen3Set
                                     bounce += string.Format(" [restore Gen2 status=0x{0:x}]", st2);
                                 }
                             }
-                            detail = string.Format("SET_PCIE_SPEED({0}) status=0x{1:x}; before [{2}] after [{3}]{4}",
-                                targetGen, setSt, link.ToString(), okQ ? after.ToString() : "query failed", bounce);
+                            detail = string.Format("SET_PCIE_SPEED({0}) status=0x{1:x}{2}; before [{3}] after [{4}]{5}",
+                                targetGen, setSt, stage, link.ToString(), okQ ? after.ToString() : "query failed", bounce);
                             if (reached)
                                 return 1;
                             if (setSt == 0 && okQ && AtTarget(targetGen, after.CurSpeed))
@@ -551,8 +566,10 @@ static class Gen3Set
         if (waitSec < 0) waitSec = 0;
 
         DateTime deadline = DateTime.UtcNow.AddSeconds(waitSec);
+        DateTime phaseStart = DateTime.UtcNow;
         int attempt = 0;
         string detail;
+        string lastDetail = null;
         int failsAtTarget = 0;
         while (true)
         {
@@ -572,7 +589,9 @@ static class Gen3Set
                     Log(string.Format("Gen3 not possible ({0}); falling back to Gen2", detail));
                     targetGen = 2;
                     deadline = DateTime.UtcNow.AddSeconds(Math.Min(waitSec, 15));
+                    phaseStart = DateTime.UtcNow;
                     attempt = 0;
+                    lastDetail = null;
                     failsAtTarget = 0;
                     continue;
                 }
@@ -594,14 +613,20 @@ static class Gen3Set
                     targetGen = 2;
                     failsAtTarget = 1;
                     deadline = DateTime.UtcNow.AddSeconds(Math.Min(waitSec, 15));
+                    phaseStart = DateTime.UtcNow;
                     attempt = 0;
+                    lastDetail = null;
                     continue;
                 }
                 Log(string.Format("FAILED: Gen{0} not reached after {1}s ({2} attempts): {3}", targetGen, waitSec, attempt, detail));
                 return 1;
             }
-            if (attempt == 1 || attempt % 5 == 0) Log(string.Format("waiting for Gen{0} (attempt {1}): {2}", targetGen, attempt, detail));
-            Thread.Sleep(1000);
+            if (attempt == 1 || detail != lastDetail || attempt % 10 == 0)
+                Log(string.Format("waiting for Gen{0} (attempt {1}): {2}", targetGen, attempt, detail));
+            lastDetail = detail;
+            double elapsed = (DateTime.UtcNow - phaseStart).TotalSeconds;
+            int retryMs = elapsed < 20 ? 200 : (elapsed < 45 ? 500 : 1000);
+            Thread.Sleep(retryMs);
         }
     }
 }
