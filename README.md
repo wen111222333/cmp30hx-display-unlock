@@ -79,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 安装器（附加，GUI v1.2.1「30HX 解锁工具」） | 状态卡片、进度条、高级选项折叠（含音频实验性选项）、关于 / 检查更新、悬停提示、记住选项、失败自动打开日志、清理旧版 / 其它工具残留、命令行模式 |
 | 检查与修复（附加） | `Check-And-Fix.cmd`：自动修复常见问题 + 桌面诊断报告（EFI 日志、驱动、WHEA/PCIe 事件、跑分、自动判读） |
 | 收集报告 / 救急恢复 / 清理旧版（附加） | 一键打包报告与日志；`Emergency-Restore.cmd` 不依赖 EFI / 驱动 / Python（WinRE 可用）；清理旧版（GUI「清理旧版」/ `Clean-Old.cmd` / `--clean-old`）卸载旧安装并备份清理其它 30HX 工具残留 |
-| 烤机 / 功耗 / 链路（附加） | `bench_gpu.py --stress N [--json]`；`power_mode.ps1 -Limit 125\|145`；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |
+| 烤机 / 功耗 / 链路（附加） | `bench_gpu.py --stress N [--json]`；`power_mode.ps1 -Limit 125\|145`（注册 `CMP30HX-PowerLimit` 开机+45s 自动保持）；`set_pcie_gen.ps1 -Gen 2\|3`；`performance_mode.ps1` 锁频 |
 
 ## 重要说明
 

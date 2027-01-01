@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | 卸载 | GUI“恢复原状（卸载）”或 `CMP30HX-Setup.exe --uninstall [--yes]`（或 `scripts\uninstall_display.ps1`） |
 | 清理旧版 / 其它工具残留 | GUI“清理旧版”、`Clean-Old.cmd` 或 `CMP30HX-Setup.exe --clean-old`（或 `scripts\clean_old_tools.ps1`） |
 | 自检 / 跑分 / 烤机 | `verify_display.ps1`；`python scripts\bench_gpu.py`；`python scripts\bench_gpu.py --stress 60 [--json]` |
-| 功耗 / 频率 | `scripts\power_mode.ps1 -Limit 125\|145` / `-Restore`；`scripts\performance_mode.ps1`（锁频 1500–2100） |
+| 功耗 / 频率 | `scripts\power_mode.ps1 -Limit 125\|145`（同时保存 `TargetLimitW` 并注册 SYSTEM 任务 `CMP30HX-PowerLimit`，开机+45s 自动 `-Apply` 保持，失败重试到驱动就绪）/ `-Status` / `-Restore`（删任务并还原原值）；`scripts\performance_mode.ps1`（锁频 1500–2100） |
 | 切 PCIe 目标 | `scripts\set_pcie_gen.ps1 -Gen 2` / `-Gen 3`（Gen3 → Gen2 需重启生效） |
 | 收集报告 | GUI“收集报告”或 `scripts\collect_reports.ps1`（桌面 `CMP30HX-报告包-*.zip`） |
 | 发布包校验 | `Verify-Release.cmd`（对照 `SHA256SUMS.txt`） |
@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | `RMPcieLinkSpeed=0x80000009`（旧 Gen2 方案 / 越南 Gen2 锁速） | 提示并纠正为 `5` |
 | 残留旧键 / 高危键 | 删除 `DevicesConnected`、`RmDisableGsp`、`RmDisableDisplay`、`EdidLock` 及 `RmDisableSec2` 等 |
 | `vbios` 覆盖缺失或不一致 | 按安装文件重写 |
-| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` 任务 | 缺失重注册、禁用启用；旧 Gen3 任务补齐延迟重试与睡眠唤醒触发器（`Power-Troubleshooter` 事件 1） |
+| `CMP30HX-DisplayBootNext` / `CMP30HX-Gen3Speed` / `CMP30HX-BootHealth` / `CMP30HX-PowerLimit` 任务 | 缺失重注册、禁用启用（`PowerLimit` 仅在已保存 `TargetLimitW` 时注册）；旧 Gen3 任务补齐延迟重试与睡眠唤醒触发器（`Power-Troubleshooter` 事件 1） |
 | 冲突第三方任务（Gen2 AIO / rommel / CMP30HXUnlocker / AutoHeal 等） | 禁用（不动本仓库任务） |
 | 其它解锁工具残留固件项（如 `CMP30HX Unlock` → `\EFI\CMP30HX\CMP30HX.EFI`） | 先把列表存到 `work\bcd-firmware-before-*.txt` 再删除（保留 `CMP30HX NOFLR Display`、Windows Boot Manager） |
 | 其它解锁工具残留 ESP 目录（`\EFI\CMP30HX*`、`\EFI\30HXG3TEST`、`\EFI\CMPUNLOCKER` 等） | 备份到 `work\backup\esp-leftover-*\` 后移除 |
@@ -136,7 +136,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\cmp-display\verify_displ
 | `C:\ProgramData\cmp-display\30hx-display-override-final.rom` | 生成的显示表覆盖（写入注册表 `vbios`，不刷 SPI） |
 | `C:\ProgramData\cmp-display\backup\reg-before-display.reg` | 安装前 GPU 注册表备份 |
 | `C:\ProgramData\cmp-display\power-before-unlock.json` | 快速启动 / PCIe ASPM 原值 |
-| `C:\ProgramData\cmp-display\power-limit-before.json` | 功率墙原值（使用 `power_mode.ps1` 后才有） |
+| `C:\ProgramData\cmp-display\power-limit-before.json` | 功率墙原值 `OriginalLimitW` + 开机保持目标 `TargetLimitW`（使用 `power_mode.ps1 -Limit` 后才有；`-Restore` 删除） |
 | `C:\ProgramData\cmp-display\gui-prefs.ini` | GUI 记住的高级选项 |
 | `C:\ProgramData\cmp-display\gen3-set.log` / `display-autostart.log` / `verify-last.txt` | Gen3 任务、BootNext 布防、自检日志 |
 | `C:\ProgramData\cmp-display\work\boot-health.log` | 每次开机一行健康记录（EFI 是否运行、`HANDOFF_READY`、显示、链路、SM、OK/CHECK） |

@@ -538,6 +538,28 @@ try {
     } else { Info 'CMP30HX-BootHealth: 已注册且启用（正常）' }
 } catch { Manual ('CMP30HX-BootHealth 检查/修复失败: ' + $_.Exception.Message) }
 
+# CMP30HX-PowerLimit (if power_mode.ps1 saved a TargetLimitW, keep the boot+45s task)
+try {
+    $plbFile = Join-Path $InstallDir 'power-limit-before.json'
+    $plScript = Join-Path $InstallDir 'power_mode.ps1'
+    if ((Test-Path -LiteralPath $plbFile) -and (Test-Path -LiteralPath $plScript)) {
+        $plb = $null
+        try { $plb = Get-Content -LiteralPath $plbFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+        if ($plb -and $null -ne $plb.TargetLimitW) {
+            $plt = Get-ScheduledTask -TaskName 'CMP30HX-PowerLimit' -ErrorAction SilentlyContinue
+            if (-not $plt) {
+                $pla = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Apply' -f $plScript)
+                $pltr = New-ScheduledTaskTrigger -AtStartup; $pltr.Delay = 'PT45S'
+                $pls = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+                Register-ScheduledTask -TaskName 'CMP30HX-PowerLimit' -Action $pla -Trigger $pltr -Principal $principal -Settings $pls -Force -Description 'Apply CMP 30HX power limit saved in power-limit-before.json (boot +45s)' | Out-Null
+                Fixed ("重新注册计划任务 CMP30HX-PowerLimit（开机自动保持功率墙 {0} W）" -f $plb.TargetLimitW)
+            } elseif ($plt.State -eq 'Disabled') {
+                Enable-ScheduledTask -TaskName 'CMP30HX-PowerLimit' -ErrorAction SilentlyContinue | Out-Null; Fixed '重新启用计划任务 CMP30HX-PowerLimit'
+            } else { Info ("CMP30HX-PowerLimit: 已注册且启用（开机自动保持 {0} W）" -f $plb.TargetLimitW) }
+        }
+    }
+} catch { }
+
 # conflicting third-party tasks
 try {
     $pat = '(?i)PCIe[-_ ]?Speed|SetGen|Gen2Speed|Gen2_Unlock|Batch_Gen2|CMP40HX|CMP30HXUnlocker|CMP40HXUnlocker|Code43_AutoHeal|GuardConfirm|UnlockTool|CMP30HXmodtoGEN2|P104'
