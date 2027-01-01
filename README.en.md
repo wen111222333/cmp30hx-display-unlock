@@ -2,7 +2,7 @@
 
 [中文 README](README.md)
 
-This repository primarily publishes the **pure-software display output (DP / DVI) unlock code** for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): the UEFI unlock EFI (NOFLR display unlock, with optional Gen3 / TPC / ReBAR / video-engine stages) and the structure-driven VBIOS override generator that restores the display tables gutted from the mining VBIOS. **No SPI flashing, no fuse programming, no driver modification.**
+This repository primarily publishes a **pure-software display output (DP / DVI) unlock solution** for the NVIDIA CMP 30HX (TU116, `10de:2189`, 6 GiB): the UEFI unlock EFI (NOFLR display unlock, with optional Gen3 / TPC / ReBAR / video-engine stages) and the structure-driven VBIOS override generator that restores the display tables gutted from the mining VBIOS. **No SPI flashing, no fuse programming, no driver modification.**
 
 `CMP30HX-Setup.exe` (the "30HX 解锁工具" GUI) is an **additional one-click installer tool** that wraps the core code and helper scripts; the core code can also be built / used without the GUI via [`efi/README.md`](efi/README.md), [`vbios/README.md`](vbios/README.md) and [`scripts/README.md`](scripts/README.md).
 

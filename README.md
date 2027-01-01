@@ -2,7 +2,7 @@
 
 [English README](README.en.md)
 
-本仓库主要发布 NVIDIA CMP 30HX（TU116，`10de:2189`，6 GiB）的**纯软件显示输出（DP / DVI）解锁代码**：UEFI 侧解锁 EFI（NOFLR 显示解锁，附带可选的 Gen3 / TPC / ReBAR / 视频引擎阶段）与结构驱动的 VBIOS 覆盖生成器（补回被矿卡 VBIOS 删掉的显示表）。**不刷写 VBIOS、不写熔丝、不改驱动文件。**
+本仓库主要发布 NVIDIA CMP 30HX（TU116，`10de:2189`，6 GiB）的**纯软件显示输出（DP / DVI）解锁方案**：UEFI 侧解锁 EFI（NOFLR 显示解锁，附带可选的 Gen3 / TPC / ReBAR / 视频引擎阶段）与结构驱动的 VBIOS 覆盖生成器（补回被矿卡 VBIOS 删掉的显示表）。**不刷写 VBIOS、不写熔丝、不改驱动文件。**
 
 `CMP30HX-Setup.exe`（「30HX 解锁工具」GUI）是**附加的一键安装器工具**，把核心代码和脚本串起来；不用 GUI 也可以直接按 [`efi/README.md`](efi/README.md)、[`vbios/README.md`](vbios/README.md) 和 [`scripts/README.md`](scripts/README.md) 构建 / 调用。
 
