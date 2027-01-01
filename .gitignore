@@ -1,4 +1,4 @@
-﻿__pycache__/
+__pycache__/
 *.pyc
 *.pyo
 # generated outputs / private ROM dumps
@@ -9,3 +9,5 @@
 target/
 
 scripts/verify-last.txt
+# built GUI binary (use tools/oneclick/build.ps1 or the Release zip)
+/CMP30HX-Setup.exe

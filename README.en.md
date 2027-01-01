@@ -42,7 +42,7 @@ Compared with the 40HX (TU106) scheme (the underlying EFI, Booter/TX assets and 
 
 ## Additional tool: CMP30HX-Setup.exe (GUI "30HX 解锁工具" v1.2.0)
 
-`CMP30HX-Setup.exe` is an **additional one-click install / management tool** (the core unlock code is still the EFI patch and the VBIOS override generator above). It wraps the core code and helper scripts in a GUI:
+`CMP30HX-Setup.exe` is an **additional one-click install / management tool** (the core unlock code is still the EFI patch and the VBIOS override generator above). It wraps the core code and helper scripts in a GUI. **The repository does not commit the compiled EXE**: build it from source with `tools\oneclick\build.ps1`, or use the `CMP30HX-Setup.exe` in the Release zip (built from the tagged source; version constants `GuiVersion` / `ReleaseTag` live in `tools/oneclick/CMP30HXSetup.cs`):
 
 - Install / restore: captures the card's own VBIOS automatically or uses a given `.rom`, builds the override and EFI, writes them to the ESP and registry; **开始安装** / **恢复原状（卸载）**
 - Status card, progress bar, **高级选项 ▾** (TPC off / ReBAR off / Secure Boot self-sign off / EFI Gen3 on / Gen3 stability on by default)

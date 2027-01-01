@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_and_install.ps1 -StockVbi
 
 ## 附加工具：CMP30HX-Setup.exe（GUI「30HX 解锁工具」v1.2.0）
 
-`CMP30HX-Setup.exe` 是**附加的一键安装 / 管理工具**（核心解锁代码仍是上面的 EFI 补丁与 VBIOS 覆盖生成器），把核心代码和常用脚本包装成 GUI：
+`CMP30HX-Setup.exe` 是**附加的一键安装 / 管理工具**（核心解锁代码仍是上面的 EFI 补丁与 VBIOS 覆盖生成器），把核心代码和常用脚本包装成 GUI。**仓库不提交编译后的 EXE**：可从源码用 `tools\oneclick\build.ps1` 构建，或直接使用 Release zip 里按该 tag 源码构建的 `CMP30HX-Setup.exe`（版本常量见 `tools/oneclick/CMP30HXSetup.cs` 的 `GuiVersion` / `ReleaseTag`）：
 
 - 安装 / 恢复：自动抓取本卡 VBIOS 或使用指定 `.rom`，构建覆盖与 EFI，写入 ESP 和注册表；**开始安装** / **恢复原状（卸载）**
 - 状态卡片、进度条、**高级选项 ▾**（开核默认关 / ReBAR 默认关 / Secure Boot 自签默认关 / EFI Gen3 默认开 / Gen3 稳定性默认开）

@@ -33,14 +33,14 @@ jobs:
           if ($bad -gt 0) { exit 1 }
           Write-Host "PowerShell syntax OK"
 
-      - name: Compile GUI installer (csc)
+      - name: Build GUI installer from source (build.ps1 + csc)
         shell: pwsh
         run: |
-          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /optimize+ /target:winexe /win32manifest:tools\oneclick\app.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:"$env:RUNNER_TEMP\CMP30HX-Setup-ci.exe" tools\oneclick\CMP30HXSetup.cs
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git ls-files --error-unmatch CMP30HX-Setup.exe 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host "ERROR: compiled CMP30HX-Setup.exe must not be committed (build it from tools/oneclick/CMP30HXSetup.cs)"; exit 1 }
+          & .\tools\oneclick\build.ps1 -OutFile "$env:RUNNER_TEMP\CMP30HX-Setup-ci.exe"
           if (-not (Test-Path "$env:RUNNER_TEMP\CMP30HX-Setup-ci.exe")) { exit 1 }
-          Write-Host "GUI compile OK"
+          Write-Host "GUI build OK"
 
       - name: Check README links (local files)
         shell: pwsh

@@ -461,7 +461,7 @@ static class Gen3Set
                             if (link.MaxSpeed >= 1 && link.MaxSpeed < targetGen && link.CapGen < targetGen)
                             {
                                 detail = string.Format(
-                                    "RM reports max=Gen{0} / cap=Gen{1}: this slot/chipset/riser is limited to PCIe Gen{0}, Gen{2} is not possible on this hardware: {3}",
+                                    "RM reports max=Gen{0} / cap=Gen{1} on this boot: RM currently sees the link as Gen{0}-only (possible causes: slot/chipset/riser limit, BIOS PCIe speed setting, OR the EFI Gen3 stage did not run - old single-stage EFI / GEN3.CFG=0 / missing DISPLAY.EFI; check the EFI log for FLR=gen3-stage / POST_GEN3 / gpu_tls=true before blaming the slot), so Gen{2} cannot be requested: {3}",
                                     link.MaxSpeed, link.CapGen, targetGen, link.ToString());
                                 return -1;
                             }

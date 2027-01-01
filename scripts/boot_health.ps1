@@ -27,17 +27,27 @@ if ($espLetter) {
     try {
         $logsDir = "${espLetter}:\EFI\40HX\LOGS"
         if (Test-Path -LiteralPath $logsDir) {
-            $newest = Get-ChildItem -LiteralPath $logsDir -Filter 'L*.LOG' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($newest) {
-                $efiName = $newest.Name
-                if ($newest.LastWriteTime -ge $boot.AddMinutes(-3)) { $efiRan = 'yes' }
-                $txt = [string](Get-Content -LiteralPath $newest.FullName -Raw)
-                if ($txt -match 'HANDOFF_READY') { $handoff = 'yes' }
-                if ($txt -match 'CMPUNLOCKER-GEN3STAGE: READY') { $gen3Stage = 'yes' }
-                if ($txt -match 'FUSE_DISPLAY ran=true') { $dispRan = 'yes' }
+            # Two-stage EFI writes two logs per boot: stage 1 (Gen3, L0000001)
+            # and stage 2 / display (HANDOFF_READY, L0000002).  Read all logs of
+            # this boot (fallback: the two newest) instead of only the newest
+            # file, because their mtimes/numbers can be ordered either way.
+            $allLogs = @(Get-ChildItem -LiteralPath $logsDir -Filter 'L*.LOG' | Sort-Object LastWriteTime -Descending)
+            $recent = @($allLogs | Where-Object { $_.LastWriteTime -ge $boot.AddMinutes(-15) } | Select-Object -First 4)
+            $thisBoot = ($recent.Count -gt 0)
+            $exam = if ($thisBoot) { $recent } else { @($allLogs | Select-Object -First 2) }
+            if ($thisBoot) { $efiRan = 'yes' }
+            $dispName = $null; $genName = $null
+            foreach ($lf in $exam) {
+                $txt = [string](Get-Content -LiteralPath $lf.FullName -Raw)
+                if ($txt -match 'HANDOFF_READY') { $handoff = 'yes'; if (-not $dispName) { $dispName = $lf.Name } }
+                if ($txt -match 'CMPUNLOCKER-GEN3STAGE: READY') { $gen3Stage = 'yes'; if (-not $genName) { $genName = $lf.Name } }
+                elseif ($txt -match 'FLR=gen3-stage') { $gen3Stage = 'yes'; if (-not $genName) { $genName = $lf.Name } }
+                if ($txt -match 'FUSE_DISPLAY ran=true') { $dispRan = 'yes'; if (-not $dispName) { $dispName = $lf.Name } }
                 $m = [regex]::Match($txt, 'FUSE_SHADOWS[^\r\n]*?\bsms=(\d+)')
-                if ($m.Success) { $sms = $m.Groups[1].Value }
+                if ($m.Success -and -not $sms) { $sms = $m.Groups[1].Value }
             }
+            if ($dispName) { $efiName = $dispName }
+            elseif ($exam.Count -gt 0) { $efiName = $exam[0].Name }
         }
     } finally {
         if ($mountedByUs) { & mountvol.exe "${espLetter}:" /D 2>$null | Out-Null }

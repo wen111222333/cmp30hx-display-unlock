@@ -37,7 +37,7 @@ GUI 工具按钮行的 **清理旧版**、根目录 `Clean-Old.cmd`、`CMP30HX-S
 
 ## 2. 安装与恢复（GUI「30HX 解锁工具」v1.2.0）
 
-`CMP30HX-Setup.exe`（仓库根目录，显示名 **30HX 解锁工具**）：
+`CMP30HX-Setup.exe`（Release zip 根目录，显示名 **30HX 解锁工具**；仓库不提交二进制，可用 `tools\oneclick\build.ps1` 从源码构建）：
 
 - **标题栏**：关于 / 检查更新（查询 GitHub 最新 Release 并对比 `v1.0.8`）。
 - **状态卡片**：设备、驱动 + 签名（NVIDIA 原签 / 修改版 / 无签名）、Display Attached/Active、PCIe 链路（如 `Gen3 x16（max Gen3 / cap Gen3）`）、快速启动 / ASPM、最近自检、计划任务 / 触发器数量；点 **刷新状态** 重读（`scripts\status_summary.ps1 -Compact`，也可手动运行，完整版去掉 `-Compact`）。

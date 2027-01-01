@@ -37,7 +37,7 @@ The **清理旧版** button in the GUI utility row, `Clean-Old.cmd` in the repo 
 
 ## 2. Install and restore (GUI "30HX 解锁工具" v1.2.0)
 
-`CMP30HX-Setup.exe` (repository root, display name **30HX 解锁工具**):
+`CMP30HX-Setup.exe` (Release zip root, display name **30HX 解锁工具**; the repo does not commit the binary - build it from source with `tools\oneclick\build.ps1`):
 
 - **Header**: About / Check for updates (queries the latest GitHub Release, compares with `v1.0.8`); tooltips on controls.
 - **Status card**: device, driver + signature (NVIDIA signed / modified / unsigned), Display Attached/Active, PCIe link (`Gen3 x16 (max Gen3 / cap Gen3)`), Fast Startup / ASPM, last self-test, task states + trigger count; **刷新状态** re-reads it (`scripts\status_summary.ps1 -Compact`; drop `-Compact` for the full text).

@@ -1,6 +1,8 @@
 ﻿// CMP 30HX display unlock - "double-click and go" GUI installer.
 //
-// Put CMP30HX-Setup.exe in the repository root (next to OneClick-Install.cmd).
+// Place the built CMP30HX-Setup.exe next to OneClick-Install.cmd (Release zip
+// root, or the repository root after running tools\oneclick\build.ps1; the
+// compiled EXE is not committed to git).
 // Double-click it: UAC prompt (manifest requireAdministrator) -> it looks for a
 // stock CMP 30HX VBIOS dump (*30hx*.rom / *90.16.58*.rom, or a previously
 // captured C:\ProgramData\cmp-display\vbios.rom) next to the exe, in the
@@ -21,10 +23,13 @@
 // then offers to reboot.  A failed/partial install can be rolled back the same way.
 //
 // Build (Windows built-in .NET Framework 4 C# compiler, no SDK):
+//   powershell -ExecutionPolicy Bypass -File tools\oneclick\build.ps1
+// or directly:
 //   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
 //     /target:winexe /win32manifest:app.manifest ^
 //     /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
 //     /out:..\..\CMP30HX-Setup.exe CMP30HXSetup.cs
+// (the in-box csc is not deterministic: PE timestamp/MVID differ per build)
 //
 using System;
 using System.Collections.Generic;

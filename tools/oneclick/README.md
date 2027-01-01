@@ -1,8 +1,12 @@
 ﻿# CMP30HX-Setup.exe (double-click GUI installer, v1.2.0 — display name "30HX 解锁工具")
 
-`CMP30HX-Setup.exe` (repository root) is the one-click installer for the
-CMP 30HX display unlock. It is built from `CMP30HXSetup.cs` + `app.manifest`
-with the built-in .NET Framework 4 C# compiler (no SDK, no extra runtime).
+`CMP30HX-Setup.exe` is the one-click installer for the CMP 30HX display
+unlock. It is built from `CMP30HXSetup.cs` + `app.manifest` with the built-in
+.NET Framework 4 C# compiler (no SDK, no extra runtime). The repository does
+not commit the compiled EXE (it is in `.gitignore`); the Release zip includes
+an EXE built from the tagged source, or build it yourself with
+`tools/oneclick/build.ps1` (default output: repository root, next to
+`OneClick-Install.cmd`).
 
 ## What it does when you double-click it
 
@@ -150,11 +154,20 @@ first run.
 ## Build
 
 ```powershell
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ ^
-  /target:winexe /win32manifest:app.manifest ^
-  /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
-  /out:..\..\CMP30HX-Setup.exe CMP30HXSetup.cs
+powershell -ExecutionPolicy Bypass -File .\tools\oneclick\build.ps1
+# or specify an output path:
+powershell -ExecutionPolicy Bypass -File .\tools\oneclick\build.ps1 -OutFile D:\CMP30HX-Setup.exe
 ```
+
+`build.ps1` runs the in-box csc (`/nologo /optimize+ /target:winexe` with
+`app.manifest`, `System.Windows.Forms.dll`, `System.Drawing.dll`) and prints
+the output size, SHA-256 and the `GuiVersion` / `ReleaseTag` constants found
+in `CMP30HXSetup.cs`. The in-box .NET Framework csc does **not** support
+`/deterministic`: each build embeds a fresh PE timestamp and MVID, so
+rebuilding the same source gives a different SHA-256. Source + version
+constants are canonical; hashes recorded below identify a particular build
+only. CI (`.github/workflows/ci.yml`) rebuilds the GUI from source and also
+fails if a compiled `CMP30HX-Setup.exe` is ever committed.
 
 Change the version string in `CMP30HXSetup.cs` (`GuiVersion` / `ver.Text`, currently
 `v1.2.0`; `ReleaseTag` = `v1.0.8` for the update check; the window/header title

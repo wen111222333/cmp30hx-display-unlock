@@ -636,16 +636,21 @@ if (Test-Path -LiteralPath $gen3Exe) {
             Manual ("RM 显示链路能力为 Gen3（max=Gen3/cap=Gen3）但当前仍是 Gen1（Gen3Set exit=$code）：能力没问题，是 Windows 训练/请求没成功（SET_PCIE_SPEED 被拒绝 0x56/0x40、驱动未就绪或被安全软件拦截，或刚休眠恢复/省电掉速）。请重跑本工具或重启后再试，并查看 gen3-set.log 的 SET_PCIE_SPEED 返回码；若刚改过 BIOS/插槽，先彻底断电再开机。")
         }
         elseif ($o -match 'max=Gen1|limited to PCIe Gen1') {
-            $lcapNote = ''
-            if ($script:NewestLogText -and ([string]$script:NewestLogText -match 'LCAP=00453d0[23]')) {
-                $lcapNote = '；但 EFI 日志里 LCAP 显示链路本身支持 Gen2/Gen3，更像插槽/转接卡/延长线/BIOS 限制（旧 Gen2 方案残留的 RMPcieLinkSpeed 已被本工具纠正）'
+            $bothLogs = ([string]$script:NewestLogText + "`n" + [string]$script:PrevLogText)
+            $gen3Ran = ($bothLogs -match 'FLR=gen3-stage|CMPUNLOCKER-GEN3STAGE')
+            if (-not $gen3Ran) {
+                $lcapNote = '；注意：本次开机的 EFI 日志里没有 Gen3 阶段（日志里无 FLR=gen3-stage / GEN3STAGE；常见于旧版单阶段 EFI、GEN3.CFG=0、缺 DISPLAY.EFI 或还没重启）。先重装最新版或让 Check-And-Fix 补齐并重启，确认 EFI 日志出现 POST_GEN3 与 gpu_tls=true 后再判断插槽/BIOS——Firefly-hello 的报告就是旧单阶段 EFI 导致 RM 报 max=Gen1'
+            } elseif ($bothLogs -match 'POST_GEN3 Ok') {
+                $lcapNote = '；本次 EFI 日志含 Gen3 阶段且 POST_GEN3 Ok，若仍 max=Gen1/cap=Gen1，再查插槽/转接卡/BIOS（Auto/Gen3）与驱动，或旧 Gen2 方案残留（RMPcieLinkSpeed 已被本工具纠正）'
             } else {
-                $lcapNote = '；EFI 日志里 LCAP 也没有显示 Gen2/Gen3 能力，更像插槽/BIOS 把链路锁在 Gen1'
+                $lcapNote = '；本次 EFI 日志含 Gen3 阶段但未见 POST_GEN3 Ok（见报告第 4 节阶段 1 日志），先看 Gen3 阶段是否失败/被跳过，再查插槽/BIOS'
             }
-            Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen1（Gen3Set exit=$code$lcapNote）：请把 30HX 插到主板直连的 PCIe x16 主插槽（不要用延长线/转接卡），BIOS 里 PCIe 速率设为 Auto/Gen3 后重启；若仍为 Gen1，请看上面的驱动警告。")
+            Manual ("Gen3Set exit=$code，RM 报告 max=Gen1 / cap=Gen1（先不要直接断定是硬件限制$lcapNote）。")
         }
         elseif ($o -match 'max=Gen2|limited to PCIe Gen2') {
-            Manual ("RM 报告该插槽/芯片组/延长线只支持 PCIe Gen2（Gen3Set exit=$code）：Gen3 需要主板/插槽/延长线支持 8.0 GT/s。")
+            $bothLogs2 = ([string]$script:NewestLogText + "`n" + [string]$script:PrevLogText)
+            $gen3Note2 = if ($bothLogs2 -match 'FLR=gen3-stage|CMPUNLOCKER-GEN3STAGE') { '' } else { '；注意本次开机的 EFI 日志里没有 Gen3 阶段（旧单阶段 EFI / GEN3.CFG=0 / 缺 DISPLAY.EFI / 未重启），先重装最新版并重启确认日志有 POST_GEN3 与 gpu_tls=true 再判断' }
+            Manual ("Gen3Set exit=$code，RM 报告 max=Gen2 / cap=Gen2：Gen3 需要主板/插槽/延长线支持 8.0 GT/s${gen3Note2}。")
         }
         else {
             $tail = (($o -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)
